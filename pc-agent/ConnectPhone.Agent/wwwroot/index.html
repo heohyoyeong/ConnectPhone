@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConnectPhone PC Agent</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1080px; margin: 0 auto; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 24px; flex-wrap: wrap; gap: 12px;
+    }
+    h1 { margin: 0; font-size: 24px; display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 13px; padding: 4px 10px; border-radius: 999px;
+      background: rgba(34,197,94,0.15); color: var(--ok); border: 1px solid rgba(34,197,94,0.4);
+    }
+    .badge.off { background: rgba(239,68,68,0.15); color: var(--danger); border-color: rgba(239,68,68,0.4); }
+    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 16px; color: var(--accent); }
+    .qr-box {
+      background: #fff; border-radius: 12px; padding: 20px;
+      display: flex; justify-content: center; align-items: center; margin-bottom: 14px;
+    }
+    .qr-box img { width: 300px; height: 300px; image-rendering: pixelated; }
+    .uri-box {
+      width: 100%; background: #0b1220; color: #cbd5e1; border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px; font-family: Consolas, monospace; font-size: 11px;
+      word-break: break-all; max-height: 76px; overflow: auto; margin-bottom: 10px;
+    }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+    input[type="text"], input[type="number"] {
+      width: 100%; background: #0b1220; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 14px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      background: #0b1220; border: 1px solid var(--border); color: var(--muted);
+      border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--text); }
+    .btn {
+      background: var(--accent); color: #0b1220; border: none; border-radius: 8px;
+      padding: 10px 16px; font-weight: 600; cursor: pointer; font-size: 14px;
+    }
+    .btn.secondary { background: #334155; color: var(--text); }
+    .btn.danger { background: rgba(239,68,68,0.2); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+    .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+    .info-line { font-size: 13px; color: var(--muted); margin: 6px 0; }
+    .info-line strong { color: var(--text); }
+    pre.logs {
+      background: #0b1220; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; height: 220px; overflow: auto; font-size: 12px;
+      font-family: Consolas, monospace; color: #cbd5e1; margin: 0;
+    }
+    .fw-cmd {
+      background: #0b1220; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-family: Consolas, monospace; font-size: 12px; color: #93c5fd;
+      margin-top: 8px; word-break: break-all;
+    }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: var(--ok); color: #052e16;
+      padding: 10px 16px; border-radius: 8px; font-weight: 600; display: none;
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>ConnectPhone PC Agent <span id="statusBadge" class="badge">확인 중...</span></h1>
+    <div class="info-line">프로토콜: <strong>VLESS + XTLS-Reality (TLS 1.3)</strong></div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>📱 스마트폰 QR 페어링</h2>
+      <div class="qr-box"><img id="qrImg" src="/local/qr" alt="Pairing QR" /></div>
+      <div class="info-line">내부 LAN 주소: <strong id="lanInfo">-</strong></div>
+      <div class="info-line">Wake-on-LAN MAC: <strong id="macInfo">-</strong></div>
+      <div class="uri-box" id="uriBox">불러오는 중...</div>
+      <div class="actions">
+        <button class="btn" onclick="copyUri()">페어링 코드 복사</button>
+        <button class="btn danger" onclick="regenKeys()">키 재발급</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>⚙️ VPN &amp; 연결 설정 (러시아/해외 호환)</h2>
+      <label>PC 표시 이름</label>
+      <input type="text" id="pcName" />
+
+      <label>외부 접속 주소 (공인 IP 또는 DDNS 도메인 — 비우면 LAN IP 사용)</label>
+      <input type="text" id="publicHost" placeholder="예: myhome.duckdns.org 또는 공인 IP" />
+
+      <div class="row">
+        <div>
+          <label>PC 수신 포트 (VPN Listen Port)</label>
+          <input type="number" id="vpnListenPort" min="1" max="65535" />
+        </div>
+        <div>
+          <label>공유기 외부 포트 (권장: 443)</label>
+          <input type="number" id="externalPort" min="1" max="65535" />
+        </div>
+      </div>
+
+      <label>Reality 위장 SNI 도메인 (TLS 1.3 + H2 지원 도메인)</label>
+      <input type="text" id="realitySni" />
+      <div class="chips">
+        <span class="chip" onclick="setSni('www.microsoft.com')">www.microsoft.com</span>
+        <span class="chip" onclick="setSni('www.apple.com')">www.apple.com</span>
+        <span class="chip" onclick="setSni('dl.google.com')">dl.google.com</span>
+        <span class="chip" onclick="setSni('www.samsung.com')">www.samsung.com</span>
+        <span class="chip" onclick="setSni('yandex.ru')">yandex.ru</span>
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;">
+        <input type="checkbox" id="allowRemoteCommands" />
+        <span>스마트폰에서 PowerShell 원격 명령 실행 허용</span>
+      </label>
+
+      <div class="actions">
+        <button class="btn" onclick="saveSettings()">설정 저장 &amp; VPN 재시작</button>
+      </div>
+
+      <label style="margin-top:18px;">Windows 방화벽 포트 허용 명령 (관리자 PowerShell에서 1회 실행)</label>
+      <div class="fw-cmd" id="fwCmd">-</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:20px;">
+    <h2>📜 sing-box VPN 서버 실시간 로그</h2>
+    <pre class="logs" id="logsBox">로그를 불러오는 중...</pre>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+  let currentUri = '';
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.style.display = 'block';
+    setTimeout(() => t.style.display = 'none', 2200);
+  }
+
+  function setSni(sni) {
+    document.getElementById('realitySni').value = sni;
+  }
+
+  async function loadStatus() {
+    const res = await fetch('/local/status');
+    const data = await res.json();
+    const badge = document.getElementById('statusBadge');
+    badge.textContent = data.vpnRunning ? 'VPN 서버 실행 중' : 'VPN 서버 중지됨';
+    badge.className = 'badge' + (data.vpnRunning ? '' : ' off');
+
+    document.getElementById('lanInfo').textContent = `${data.lanIp}:${data.config.vpnListenPort}`;
+    document.getElementById('macInfo').textContent = data.macAddress || '감지 안 됨';
+    document.getElementById('uriBox').textContent = data.pairingUri;
+    currentUri = data.pairingUri;
+
+    document.getElementById('pcName').value = data.config.pcName;
+    document.getElementById('publicHost').value = data.config.publicHost;
+    document.getElementById('vpnListenPort').value = data.config.vpnListenPort;
+    document.getElementById('externalPort').value = data.config.externalPort;
+    document.getElementById('realitySni').value = data.config.realitySni;
+    document.getElementById('allowRemoteCommands').checked = data.config.allowRemoteCommands;
+
+    document.getElementById('fwCmd').textContent =
+      `New-NetFirewallRule -DisplayName "ConnectPhone VPN" -Direction Inbound -Protocol TCP -LocalPort ${data.config.vpnListenPort} -Action Allow`;
+    document.getElementById('qrImg').src = '/local/qr?t=' + Date.now();
+  }
+
+  async function loadLogs() {
+    const res = await fetch('/local/logs');
+    const data = await res.json();
+    const box = document.getElementById('logsBox');
+    box.textContent = (data.logs || []).join('\n') || '(로그 없음)';
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function saveSettings() {
+    const body = {
+      pcName: document.getElementById('pcName').value,
+      publicHost: document.getElementById('publicHost').value,
+      vpnListenPort: parseInt(document.getElementById('vpnListenPort').value, 10),
+      externalPort: parseInt(document.getElementById('externalPort').value, 10),
+      realitySni: document.getElementById('realitySni').value,
+      allowRemoteCommands: document.getElementById('allowRemoteCommands').checked
+    };
+    const res = await fetch('/local/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (res.ok) {
+      showToast('설정이 저장되었고 VPN 서버를 재시작했습니다.');
+      await loadStatus();
+    } else {
+      showToast('설정 저장 실패');
+    }
+  }
+
+  async function regenKeys() {
+    if (!confirm('VPN 키와 인증 토큰을 새로 발급하면 기존 스마트폰을 다시 페어링해야 합니다. 계속할까요?')) return;
+    const res = await fetch('/local/regenerate-keys', { method: 'POST' });
+    if (res.ok) {
+      showToast('새 키가 발급되었습니다. 스마트폰에서 QR을 다시 스캔하세요.');
+      await loadStatus();
+    }
+  }
+
+  async function copyUri() {
+    await navigator.clipboard.writeText(currentUri);
+    showToast('페어링 코드가 클립보드에 복사되었습니다.');
+  }
+
+  loadStatus();
+  loadLogs();
+  setInterval(loadLogs, 2500);
+</script>
+</body>
+</html>

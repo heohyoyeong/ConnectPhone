@@ -1,0 +1,29 @@
+# Build artifacts
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.kotlin/
+*.apk
+*.aab
+
+# Runtime secrets, keys, and local configs (NEVER commit)
+pc-agent/**/data/
+**/config.json
+**/sing-box-server.json
+*.keystore
+*.jks
+.env
+.env.*
+*.log
+
+# External prebuilt binaries (downloaded via scripts/download-deps.ps1)
+pc-agent/ConnectPhone.Agent/bin-deps/sing-box.exe
+android/app/src/main/jniLibs/**/libsingbox.so
+android/app/libs/hev-socks5-tunnel.aar

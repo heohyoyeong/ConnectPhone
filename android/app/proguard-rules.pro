@@ -1,0 +1,2 @@
+-keep class hev.htproxy.** { *; }
+-keepattributes *Annotation*
