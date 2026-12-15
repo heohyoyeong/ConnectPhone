@@ -116,22 +116,28 @@ class ConnectPhoneVpnService : VpnService() {
                 .setSession("ConnectPhone - ${profile.name}")
                 .setMtu(1500)
                 .addAddress("10.254.0.2", 30)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
+                .addAddress("fd00:10:254::2", 126)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                builder.setMetered(false)
+            }
 
             // Exclude our own package (and child sing-box process) to avoid routing loops
             runCatching { builder.addDisallowedApplication(packageName) }
 
-            when (profile.vpnMode) {
-                VpnMode.FULL_GATEWAY -> {
-                    builder.addRoute("0.0.0.0", 0)
-                }
-                VpnMode.LOCAL_ONLY -> {
-                    builder.addRoute("10.254.0.1", 32)
-                    builder.addRoute("192.168.0.0", 16)
-                    builder.addRoute("10.0.0.0", 8)
-                    builder.addRoute("172.16.0.0", 12)
-                }
+            val isFullGateway = profile.vpnMode == VpnMode.FULL_GATEWAY
+            if (isFullGateway) {
+                // Route all IPv4 and IPv6 traffic through TUN, using hev-socks5-tunnel's built-in mapdns
+                // (Fake-IP local DNS resolver) so DNS never drops on cellular/LTE and domains resolve on the PC.
+                builder.addDnsServer(MAPDNS_ADDR)
+                builder.addRoute("0.0.0.0", 0)
+                builder.addRoute("::", 0)
+            } else {
+                // Split tunnel: route only PC agent virtual IP and private LAN ranges
+                builder.addRoute("10.254.0.1", 32)
+                builder.addRoute("192.168.0.0", 16)
+                builder.addRoute("10.0.0.0", 8)
+                builder.addRoute("172.16.0.0", 12)
             }
 
             val pfd = builder.establish()
@@ -140,7 +146,7 @@ class ConnectPhoneVpnService : VpnService() {
 
             // 4. Start hev-socks5-tunnel (native C tun2socks) bridging TUN FD -> 127.0.0.1:10808
             val hevYamlFile = File(filesDir, "hev-tunnel.yaml")
-            hevYamlFile.writeText(buildHevTunnelYaml(), Charsets.UTF_8)
+            hevYamlFile.writeText(buildHevTunnelYaml(enableMapDns = isFullGateway), Charsets.UTF_8)
 
             val started = TProxyService.TProxyStartService(hevYamlFile.absolutePath, pfd.fd)
             if (!started) {
@@ -286,25 +292,54 @@ class ConnectPhoneVpnService : VpnService() {
             .put("tag", "direct")
 
         root.put("outbounds", JSONArray().put(vless).put(direct))
-        root.put("route", JSONObject().put("final", "proxy"))
+
+        // Sniff traffic and reject QUIC (UDP 443) so browsers/apps fall back instantly to fast HTTP/2 TCP over XTLS-Vision
+        val rules = JSONArray()
+            .put(JSONObject().put("action", "sniff"))
+            .put(
+                JSONObject()
+                    .put("network", "udp")
+                    .put("port", JSONArray().put(443))
+                    .put("action", "reject")
+            )
+        root.put("route", JSONObject().put("rules", rules).put("final", "proxy"))
 
         return root.toString(2)
     }
 
-    private fun buildHevTunnelYaml(): String = """
-        tunnel:
-          mtu: 1500
-          ipv4: 10.254.0.2
-        socks5:
-          port: $LOCAL_PROXY_PORT
-          address: 127.0.0.1
-          udp: 'udp'
-        misc:
-          task-stack-size: 81920
-          connect-timeout: 5000
-          read-write-timeout: 60000
-          log-level: warn
-    """.trimIndent()
+    private fun buildHevTunnelYaml(enableMapDns: Boolean): String {
+        val mapDnsBlock = if (enableMapDns) {
+            """
+            mapdns:
+              address: $MAPDNS_ADDR
+              port: 53
+              network: 198.19.0.0
+              netmask: 255.255.0.0
+              cache-size: 10000
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        return buildString {
+            appendLine("tunnel:")
+            appendLine("  mtu: 1500")
+            appendLine("  ipv4: 10.254.0.2")
+            appendLine("  ipv6: 'fd00:10:254::2'")
+            appendLine("socks5:")
+            appendLine("  port: $LOCAL_PROXY_PORT")
+            appendLine("  address: 127.0.0.1")
+            appendLine("  udp: 'udp'")
+            if (mapDnsBlock.isNotEmpty()) {
+                appendLine(mapDnsBlock)
+            }
+            appendLine("misc:")
+            appendLine("  task-stack-size: 81920")
+            appendLine("  connect-timeout: 5000")
+            appendLine("  read-write-timeout: 60000")
+            appendLine("  log-level: warn")
+        }
+    }
 
     private fun startForegroundNotification(title: String, text: String) {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -348,6 +383,7 @@ class ConnectPhoneVpnService : VpnService() {
     companion object {
         const val TAG = "ConnectPhoneVPN"
         const val LOCAL_PROXY_PORT = 10808
+        const val MAPDNS_ADDR = "198.18.0.2"
         const val ACTION_START = "com.connectphone.app.VPN_START"
         const val ACTION_STOP = "com.connectphone.app.VPN_STOP"
         private const val CHANNEL_ID = "connectphone_vpn_channel"
