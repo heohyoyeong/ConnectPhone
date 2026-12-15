@@ -2,20 +2,32 @@ package com.connectphone.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.connectphone.app.data.PairingParser
 import com.connectphone.app.data.ProfileStore
@@ -25,8 +37,7 @@ import com.connectphone.app.ui.home.HomeScreen
 import com.connectphone.app.ui.home.QrScannerScreen
 import com.connectphone.app.ui.monitor.MonitorScreen
 import com.connectphone.app.ui.remote.RemoteDesktopScreen
-import com.connectphone.app.ui.theme.CardDark
-import com.connectphone.app.ui.theme.ConnectPhoneTheme
+import com.connectphone.app.ui.theme.*
 import com.connectphone.app.vpn.ConnectPhoneVpnService
 import com.connectphone.app.vpn.VpnStateHolder
 import com.connectphone.app.vpn.VpnStatus
@@ -63,6 +74,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         profileStore = ProfileStore(this)
         agentClient = PcAgentClient { profileStore.profile.value?.token.orEmpty() }
 
@@ -98,61 +113,40 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     Scaffold(
-                    bottomBar = {
-                        NavigationBar(containerColor = CardDark) {
-                            NavigationBarItem(
-                                selected = currentTab == 0,
-                                onClick = { currentTab = 0 },
-                                icon = { Icon(Icons.Default.Shield, contentDescription = null) },
-                                label = { Text("VPN") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 1,
-                                onClick = { currentTab = 1 },
-                                icon = { Icon(Icons.Default.DesktopWindows, contentDescription = null) },
-                                label = { Text("원격화면") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 2,
-                                onClick = { currentTab = 2 },
-                                icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                label = { Text("파일") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 3,
-                                onClick = { currentTab = 3 },
-                                icon = { Icon(Icons.Default.Memory, contentDescription = null) },
-                                label = { Text("PC관리") }
+                        containerColor = BgDark,
+                        bottomBar = {
+                            FloatingGlassNavBar(
+                                currentTab = currentTab,
+                                onSelect = { currentTab = it }
                             )
                         }
-                    }
-                ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        when (currentTab) {
-                            0 -> HomeScreen(
-                                profile = profile,
-                                vpnStats = vpnStats,
-                                agentClient = agentClient,
-                                onToggleVpn = { toggleVpn() },
-                                onScanQr = { launchQrScanner() },
-                                onSaveProfile = { profileStore.save(it) }
-                            )
-                            1 -> RemoteDesktopScreen(
-                                vpnStatus = vpnStats.status,
-                                agentClient = agentClient
-                            )
-                            2 -> FilesScreen(
-                                vpnStatus = vpnStats.status,
-                                agentClient = agentClient
-                            )
-                            3 -> MonitorScreen(
-                                profile = profile,
-                                vpnStatus = vpnStats.status,
-                                agentClient = agentClient
-                            )
+                    ) { innerPadding ->
+                        Box(modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
+                            when (currentTab) {
+                                0 -> HomeScreen(
+                                    profile = profile,
+                                    vpnStats = vpnStats,
+                                    agentClient = agentClient,
+                                    onToggleVpn = { toggleVpn() },
+                                    onScanQr = { launchQrScanner() },
+                                    onSaveProfile = { profileStore.save(it) }
+                                )
+                                1 -> RemoteDesktopScreen(
+                                    vpnStatus = vpnStats.status,
+                                    agentClient = agentClient
+                                )
+                                2 -> FilesScreen(
+                                    vpnStatus = vpnStats.status,
+                                    agentClient = agentClient
+                                )
+                                3 -> MonitorScreen(
+                                    profile = profile,
+                                    vpnStatus = vpnStats.status,
+                                    agentClient = agentClient
+                                )
+                            }
                         }
                     }
-                }
                 }
             }
         }
@@ -180,6 +174,76 @@ class MainActivity : ComponentActivity() {
             showQrScanner.value = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+}
+
+private data class NavTab(val label: String, val icon: ImageVector)
+
+@Composable
+private fun FloatingGlassNavBar(
+    currentTab: Int,
+    onSelect: (Int) -> Unit
+) {
+    val tabs = remember {
+        listOf(
+            NavTab("VPN", Icons.Rounded.Shield),
+            NavTab("원격화면", Icons.Rounded.DesktopWindows),
+            NavTab("파일", Icons.Rounded.Folder),
+            NavTab("PC관리", Icons.Rounded.Memory)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(BgDark)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = CardDark,
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, CardBorder)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val selected = idx == currentTab
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) SkyAccent.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { onSelect(idx) }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (selected) SkyAccent else TextMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = tab.label,
+                                fontSize = 10.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) SkyAccent else TextMuted
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

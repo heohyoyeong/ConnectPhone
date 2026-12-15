@@ -330,7 +330,7 @@ class ConnectPhoneVpnService : VpnService() {
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(com.connectphone.app.R.drawable.ic_vpn_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)

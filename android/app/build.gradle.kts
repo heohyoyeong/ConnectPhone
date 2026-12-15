@@ -13,8 +13,8 @@ android {
         applicationId = "com.connectphone.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 2
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.1"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 3
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

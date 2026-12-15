@@ -1,6 +1,7 @@
 package com.connectphone.app.ui.remote
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -8,13 +9,15 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -41,14 +44,13 @@ fun RemoteDesktopScreen(
     agentClient: PcAgentClient
 ) {
     var connected by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("대기 중") }
+    var statusText by remember { mutableStateOf("연결 대기") }
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var trackpadMode by remember { mutableStateOf(false) }
-    var qualityPreset by remember { mutableIntStateOf(1) } // 0=저, 1=중, 2=고
+    var qualityPreset by remember { mutableIntStateOf(1) }
     var displayIndex by remember { mutableIntStateOf(0) }
     var showTextDialog by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize(1, 1)) }
-
     var activeWs by remember { mutableStateOf<WebSocket?>(null) }
 
     fun sendJson(obj: JSONObject) {
@@ -59,7 +61,7 @@ fun RemoteDesktopScreen(
         activeWs?.close(1000, "User disconnect")
         activeWs = null
         connected = false
-        statusText = "연결 해제됨"
+        statusText = "연결 종료됨"
     }
 
     fun connect() {
@@ -69,7 +71,7 @@ fun RemoteDesktopScreen(
             2 -> Triple(1600, 70, 15)
             else -> Triple(1280, 55, 12)
         }
-        statusText = "화면 스트림 연결 중..."
+        statusText = "스트림 연결 중..."
         activeWs = agentClient.openDesktopWebSocket(
             display = displayIndex,
             width = w,
@@ -78,7 +80,7 @@ fun RemoteDesktopScreen(
             listener = object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     connected = true
-                    statusText = "실시간 연결됨"
+                    statusText = "실시간 스트리밍 중"
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -110,29 +112,47 @@ fun RemoteDesktopScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
+            .statusBarsPadding()
     ) {
-        // Top Control Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CardDark)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        // Modern Floating Control Bar
+        Surface(
+            color = CardDark,
+            border = BorderStroke(1.dp, CardBorder),
+            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
         ) {
-            Column {
-                Text("PC 원격 화면", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
-                Text(statusText, fontSize = 11.sp, color = if (connected) GreenOk else TextMuted)
-            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(if (connected) GreenOk else TextMuted)
+                    )
+                    Column {
+                        Text("원격 데스크톱", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                        Text(statusText, fontSize = 11.sp, color = if (connected) GreenOk else TextMuted)
+                    }
+                }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    selected = trackpadMode,
-                    onClick = { trackpadMode = !trackpadMode },
-                    label = { Text(if (trackpadMode) "트랙패드" else "직접터치", fontSize = 11.sp) }
-                )
-                FilledTonalButton(
-                    onClick = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ControlPill(
+                        label = if (trackpadMode) "트랙패드" else "직접터치",
+                        highlighted = trackpadMode
+                    ) { trackpadMode = !trackpadMode }
+
+                    ControlPill(
+                        label = when (qualityPreset) { 0 -> "절약"; 2 -> "고화질"; else -> "표준" },
+                        highlighted = false
+                    ) {
                         qualityPreset = (qualityPreset + 1) % 3
                         if (connected) {
                             val (w, q, fps) = when (qualityPreset) {
@@ -142,30 +162,30 @@ fun RemoteDesktopScreen(
                             }
                             sendJson(JSONObject().put("type", "config").put("width", w).put("quality", q).put("fps", fps))
                         }
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(when (qualityPreset) { 0 -> "저화질"; 2 -> "고화질"; else -> "표준" }, fontSize = 11.sp)
-                }
-                Button(
-                    onClick = { if (connected) disconnect() else connect() },
-                    enabled = vpnStatus == VpnStatus.CONNECTED || connected,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (connected) RedDanger else SkyAccent
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(if (connected) "중지" else "연결", fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = { if (connected) disconnect() else connect() },
+                        enabled = vpnStatus == VpnStatus.CONNECTED || connected,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (connected) RedDanger else SkyAccent,
+                            contentColor = Color(0xFF041220)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(if (connected) "종료" else "연결", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
             }
         }
 
-        // Screen Canvas
+        // Viewport Canvas
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Color.Black)
+                .background(Color(0xFF04060B))
                 .onSizeChanged { viewSize = it }
                 .pointerInput(connected, trackpadMode) {
                     detectTapGestures(
@@ -232,42 +252,78 @@ fun RemoteDesktopScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.DesktopWindows, contentDescription = null, tint = TextMuted, modifier = Modifier.size(48.dp))
-                    Text(
-                        if (vpnStatus != VpnStatus.CONNECTED) "먼저 VPN 탭에서 PC에 연결하세요."
-                        else "상단 '연결' 버튼을 누르면 PC 화면이 표시됩니다.",
-                        color = TextMuted,
-                        fontSize = 13.sp
-                    )
+                GlassCard(
+                    modifier = Modifier.padding(28.dp),
+                    cornerRadius = 22.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(SkyAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.DesktopWindows,
+                                contentDescription = null,
+                                tint = SkyAccent,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Text(
+                            if (vpnStatus != VpnStatus.CONNECTED) "VPN 연결이 필요합니다" else "원격 화면 준비 완료",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = TextPrimary
+                        )
+                        Text(
+                            if (vpnStatus != VpnStatus.CONNECTED)
+                                "VPN 탭에서 PC에 연결한 뒤 원격 화면을 시작할 수 있습니다."
+                            else
+                                "우측 상단 '연결' 버튼을 누르면 실시간 PC 화면과 마우스·키보드 제어가 시작됩니다.",
+                            color = TextMuted,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         }
 
-        // Bottom Special Keys & Mouse Toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CardDark)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // Tactile Keycap Shortcut Dock
+        Surface(
+            color = CardDark,
+            border = BorderStroke(1.dp, CardBorder)
         ) {
-            KeyChip("키보드") { showTextDialog = true }
-            KeyChip("좌클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "left").put("action", "click")) }
-            KeyChip("우클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "right").put("action", "click")) }
-            KeyChip("스크롤↑") { sendJson(JSONObject().put("type", "mouse_scroll").put("delta", 240)) }
-            KeyChip("스크롤↓") { sendJson(JSONObject().put("type", "mouse_scroll").put("delta", -240)) }
-            KeyChip("Enter") { sendJson(JSONObject().put("type", "key").put("vk", 0x0D)) }
-            KeyChip("Back") { sendJson(JSONObject().put("type", "key").put("vk", 0x08)) }
-            KeyChip("Esc") { sendJson(JSONObject().put("type", "key").put("vk", 0x1B)) }
-            KeyChip("Win") { sendJson(JSONObject().put("type", "key").put("vk", 0x5B)) }
-            KeyChip("Alt+Tab") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x12).put(0x09))) }
-            KeyChip("Ctrl+C") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x11).put(0x43))) }
-            KeyChip("Ctrl+V") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x11).put(0x56))) }
-            KeyChip("모니터전환") {
-                displayIndex = (displayIndex + 1) % 3
-                sendJson(JSONObject().put("type", "config").put("display", displayIndex))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                KeyCap("키보드", accent = true) { showTextDialog = true }
+                KeyCap("좌클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "left").put("action", "click")) }
+                KeyCap("우클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "right").put("action", "click")) }
+                KeyCap("휠 ↑") { sendJson(JSONObject().put("type", "mouse_scroll").put("delta", 240)) }
+                KeyCap("휠 ↓") { sendJson(JSONObject().put("type", "mouse_scroll").put("delta", -240)) }
+                KeyCap("Enter") { sendJson(JSONObject().put("type", "key").put("vk", 0x0D)) }
+                KeyCap("Back") { sendJson(JSONObject().put("type", "key").put("vk", 0x08)) }
+                KeyCap("Esc") { sendJson(JSONObject().put("type", "key").put("vk", 0x1B)) }
+                KeyCap("Win") { sendJson(JSONObject().put("type", "key").put("vk", 0x5B)) }
+                KeyCap("Alt+Tab") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x12).put(0x09))) }
+                KeyCap("Ctrl+C") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x11).put(0x43))) }
+                KeyCap("Ctrl+V") { sendJson(JSONObject().put("type", "combo").put("vks", JSONArray().put(0x11).put(0x56))) }
+                KeyCap("모니터전환") {
+                    displayIndex = (displayIndex + 1) % 3
+                    sendJson(JSONObject().put("type", "config").put("display", displayIndex))
+                }
             }
         }
     }
@@ -276,12 +332,13 @@ fun RemoteDesktopScreen(
         var textToSend by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showTextDialog = false },
-            title = { Text("PC로 텍스트 입력 (한/영/러시아어 지원)") },
+            containerColor = CardDark,
+            title = { Text("PC로 텍스트 입력", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = textToSend,
                     onValueChange = { textToSend = it },
-                    placeholder = { Text("입력할 텍스트...") },
+                    placeholder = { Text("한글 / 영어 / 러시아어 입력 가능") },
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -301,18 +358,37 @@ fun RemoteDesktopScreen(
 }
 
 @Composable
-private fun KeyChip(label: String, onClick: () -> Unit) {
+private fun ControlPill(label: String, highlighted: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = BgDark,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+        shape = RoundedCornerShape(10.dp),
+        color = if (highlighted) SkyAccent.copy(alpha = 0.2f) else BgDark,
+        border = BorderStroke(1.dp, if (highlighted) SkyAccent else CardBorder)
     ) {
         Text(
             label,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlighted) SkyAccent else TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun KeyCap(label: String, accent: Boolean = false, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (accent) SkyAccent.copy(alpha = 0.18f) else BgDark,
+        border = BorderStroke(1.dp, if (accent) SkyAccent.copy(alpha = 0.55f) else CardBorder)
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             fontSize = 12.sp,
-            color = TextPrimary
+            fontWeight = FontWeight.SemiBold,
+            color = if (accent) SkyAccent else TextPrimary
         )
     }
 }

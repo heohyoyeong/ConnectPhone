@@ -1,17 +1,23 @@
 package com.connectphone.app.ui.monitor
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,23 +63,28 @@ fun MonitorScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(14.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("PC 상태 & 원격 관리", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        Column {
+            Text("PC 상태 & 원격 관리", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+            Text("리소스 모니터링 • 전원 제어 • Wake-on-LAN • 콘솔", fontSize = 11.sp, color = TextMuted)
+        }
 
-        // Direct Wake-on-LAN Card (always available even when VPN is disconnected / PC is OFF)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, CardBorder),
-            shape = RoundedCornerShape(14.dp)
-        ) {
+        // Direct Wake-on-LAN Card (always accessible even when PC is OFF)
+        GlassCard(borderColor = AmberWarn.copy(alpha = 0.35f)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Wake-on-LAN (꺼진 PC 깨우기)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = AmberWarn, modifier = Modifier.size(20.dp))
+                    Text("Wake-on-LAN (꺼진 PC 깨우기)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                }
                 Text(
-                    "PC가 꺼져 있을 때는 VPN 없이 스마트폰에서 직접 UDP 매직 패킷을 전송합니다.",
+                    "PC가 꺼져 있을 때도 VPN 없이 스마트폰에서 직접 UDP 매직 패킷을 전송합니다.",
                     fontSize = 12.sp,
                     color = TextMuted
                 )
@@ -98,7 +109,6 @@ fun MonitorScreen(
                                         wolPort = wolPort,
                                         includeLanBroadcast = true
                                     )
-                                    // If VPN is connected, also trigger LAN broadcast from PC agent for other LAN PCs
                                     if (vpnStatus == VpnStatus.CONNECTED) {
                                         runCatching { agentClient.sendWol(wolMac) }
                                     }
@@ -108,60 +118,96 @@ fun MonitorScreen(
                                 }.onFailure { statusMsg = "WoL 실패: ${it.message}" }
                             }
                         },
-                        enabled = wolMac.isNotBlank()
-                    ) { Text("깨우기") }
+                        enabled = wolMac.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AmberWarn,
+                            contentColor = Color(0xFF1A1000)
+                        )
+                    ) { Text("깨우기", fontWeight = FontWeight.Bold) }
                 }
                 statusMsg?.let { Text(it, fontSize = 12.sp, color = GreenOk) }
             }
         }
 
         if (vpnStatus != VpnStatus.CONNECTED) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = CardDark),
-                border = BorderStroke(1.dp, CardBorder)
-            ) {
-                Text(
-                    "VPN이 연결되면 실시간 CPU/메모리/디스크 모니터링, 전원 종료/잠금, 원격 명령을 사용할 수 있습니다.",
+            GlassCard {
+                Row(
                     modifier = Modifier.padding(16.dp),
-                    color = TextMuted,
-                    fontSize = 13.sp
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = SkyAccent)
+                    Text(
+                        "VPN이 연결되면 실시간 CPU/메모리 게이지, 전원 제어, 원격 PowerShell 콘솔이 활성화됩니다.",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
             }
             return
         }
 
-        // System Metrics Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, CardBorder),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // System Metrics Card with Circular Gauges
+        GlassCard {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val m = metrics
                 if (m == null) {
-                    Text("시스템 정보 불러오는 중...", color = TextMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = SkyAccent)
+                        Text("PC 시스템 정보 불러오는 중...", color = TextMuted, fontSize = 13.sp)
+                    }
                 } else {
-                    Text("${m.machineName}  •  가동 ${formatUptime(m.uptimeSeconds)}", fontWeight = FontWeight.SemiBold, color = SkyAccent)
-                    MetricBar("CPU 사용률", "${m.cpuPercent}%", (m.cpuPercent / 100.0).toFloat())
-                    MetricBar(
-                        "메모리",
-                        "${formatBytes(m.memoryUsedBytes)} / ${formatBytes(m.memoryTotalBytes)} (${m.memoryUsedPercent}%)",
-                        (m.memoryUsedPercent / 100.0).toFloat()
-                    )
-                    Text(
-                        "PC 네트워크: ↓ ${formatSpeed(m.netRxBytesPerSec)}  |  ↑ ${formatSpeed(m.netTxBytesPerSec)}",
-                        fontSize = 12.sp,
-                        color = TextMuted
-                    )
-                    if (m.hasBattery) {
-                        Text(
-                            "배터리: ${m.batteryPercent}% (${if (m.isCharging) "충전 중" else "배터리 사용"})",
-                            fontSize = 12.sp,
-                            color = GreenOk
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(m.machineName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = TextPrimary)
+                        StatusPill(label = "가동 ${formatUptime(m.uptimeSeconds)}", dotColor = GreenOk)
+                    }
+
+                    // Dual Donut Rings for CPU & RAM
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        CircularGauge(
+                            label = "CPU",
+                            percent = m.cpuPercent.toFloat(),
+                            subtitle = "프로세서",
+                            color = if (m.cpuPercent > 85) RedDanger else SkyAccent
+                        )
+                        CircularGauge(
+                            label = "RAM",
+                            percent = m.memoryUsedPercent.toFloat(),
+                            subtitle = "${formatBytes(m.memoryUsedBytes)} / ${formatBytes(m.memoryTotalBytes)}",
+                            color = if (m.memoryUsedPercent > 85) RedDanger else TealAccent
                         )
                     }
+
+                    // Network & Battery Strip
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(BgDark)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("↓ ${formatSpeed(m.netRxBytesPerSec)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TealAccent)
+                        Text("↑ ${formatSpeed(m.netTxBytesPerSec)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = IndigoAccent)
+                        if (m.hasBattery) {
+                            Text(
+                                "배터리 ${m.batteryPercent}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GreenOk
+                            )
+                        }
+                    }
+
+                    // Disks
                     m.disks.forEach { d ->
                         MetricBar(
                             "디스크 ${d.name} (${d.label})",
@@ -173,80 +219,59 @@ fun MonitorScreen(
             }
         }
 
-        // Power Control Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, CardBorder),
-            shape = RoundedCornerShape(14.dp)
-        ) {
+        // Power Control 2x2 Action Tiles
+        GlassCard {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("전원 제어", fontWeight = FontWeight.SemiBold, color = SkyAccent)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            scope.launch {
-                                runCatching { agentClient.powerAction("lock") }
-                                    .onSuccess { statusMsg = "PC 화면을 잠갔습니다." }
-                                    .onFailure { statusMsg = "실패: ${it.message}" }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("잠금", fontSize = 12.sp) }
-
-                    FilledTonalButton(
-                        onClick = { confirmPowerAction = "sleep" to "절전 모드로 전환" },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("절전", fontSize = 12.sp) }
-
-                    FilledTonalButton(
-                        onClick = { confirmPowerAction = "restart" to "재부팅" },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("재부팅", fontSize = 12.sp) }
-
-                    Button(
-                        onClick = { confirmPowerAction = "shutdown" to "종료" },
-                        colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("종료", fontSize = 12.sp) }
+                Text("전원 제어", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PowerTile("화면 잠금", Icons.Rounded.Lock, SkyAccent, Modifier.weight(1f)) {
+                        scope.launch {
+                            runCatching { agentClient.powerAction("lock") }
+                                .onSuccess { statusMsg = "PC 화면을 잠갔습니다." }
+                                .onFailure { statusMsg = "실패: ${it.message}" }
+                        }
+                    }
+                    PowerTile("절전 모드", Icons.Rounded.Bedtime, IndigoAccent, Modifier.weight(1f)) {
+                        confirmPowerAction = "sleep" to "절전 모드로 전환"
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PowerTile("재부팅", Icons.Rounded.RestartAlt, AmberWarn, Modifier.weight(1f)) {
+                        confirmPowerAction = "restart" to "재부팅"
+                    }
+                    PowerTile("PC 종료", Icons.Rounded.PowerSettingsNew, RedDanger, Modifier.weight(1f)) {
+                        confirmPowerAction = "shutdown" to "종료"
+                    }
                 }
             }
         }
 
-        // Local Services Info Card (SSH, RDP, Web)
+        // Local Services Info Card
         if (profile != null && profile.lanHost.isNotBlank()) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = CardDark),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(14.dp)
-            ) {
+            GlassCard {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("로컬 서비스 접속 주소 (VPN 연결 중)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
-                    Text("• 원격 데스크톱 (RDP): ${profile.lanHost}:3389", fontSize = 13.sp, color = TextPrimary)
-                    Text("• SSH 터미널: ssh user@${profile.lanHost}", fontSize = 13.sp, color = TextPrimary)
-                    Text("• 로컬 웹서비스: http://${profile.lanHost}:<포트>", fontSize = 13.sp, color = TextPrimary)
-                    Text("VPN이 켜져 있으면 폰의 RDP/SSH/브라우저 앱에서 위 주소로 직접 접속됩니다.", fontSize = 11.sp, color = TextMuted)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Lan, contentDescription = null, tint = TealAccent, modifier = Modifier.size(18.dp))
+                        Text("로컬 서비스 접속 주소", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                    }
+                    Text("• RDP 원격 데스크톱:  ${profile.lanHost}:3389", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
+                    Text("• SSH 터미널:  ssh user@${profile.lanHost}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
+                    Text("• 로컬 웹서비스:  http://${profile.lanHost}:<포트>", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextSecondary)
                 }
             }
         }
 
-        // Remote PowerShell Command Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, CardBorder),
-            shape = RoundedCornerShape(14.dp)
-        ) {
+        // Remote PowerShell Terminal Card
+        GlassCard {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("원격 명령 실행 (PowerShell)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Terminal, contentDescription = null, tint = GreenOk, modifier = Modifier.size(18.dp))
+                    Text("원격 PowerShell 콘솔", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                }
                 OutlinedTextField(
                     value = cmdInput,
                     onValueChange = { cmdInput = it },
-                    label = { Text("명령어 입력") },
+                    prefix = { Text("PS > ", color = GreenOk, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
@@ -257,7 +282,7 @@ fun MonitorScreen(
                             runCatching { agentClient.runCommand(cmdInput) }
                                 .onSuccess { r ->
                                     cmdOutput = buildString {
-                                        append("[ExitCode: ${r.exitCode}${if (r.timedOut) " TIMEOUT" else ""}]\n")
+                                        append("[Exit ${r.exitCode}${if (r.timedOut) " TIMEOUT" else ""}]\n")
                                         if (r.stdout.isNotBlank()) append(r.stdout)
                                         if (r.stderr.isNotBlank()) append("\n[STDERR]\n").append(r.stderr)
                                     }
@@ -266,37 +291,42 @@ fun MonitorScreen(
                             cmdRunning = false
                         }
                     },
-                    enabled = !cmdRunning && cmdInput.isNotBlank()
+                    enabled = !cmdRunning && cmdInput.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SkyAccent, contentColor = Color(0xFF041220))
                 ) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (cmdRunning) "실행 중..." else "명령 실행")
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (cmdRunning) "실행 중..." else "명령 실행", fontWeight = FontWeight.Bold)
                 }
 
                 if (cmdOutput.isNotBlank()) {
                     Surface(
-                        color = BgDark,
-                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF050810),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, CardBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             cmdOutput,
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(12.dp),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
-                            color = TextPrimary
+                            color = Color(0xFFA7F3D0)
                         )
                     }
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
     }
 
     confirmPowerAction?.let { (action, label) ->
         AlertDialog(
             onDismissRequest = { confirmPowerAction = null },
-            title = { Text("전원 작업 확인") },
+            containerColor = CardDark,
+            title = { Text("전원 작업 확인", fontWeight = FontWeight.Bold) },
             text = { Text("정말로 PC를 $label 하시겠습니까?") },
             confirmButton = {
                 Button(
@@ -319,17 +349,80 @@ fun MonitorScreen(
 }
 
 @Composable
+private fun CircularGauge(
+    label: String,
+    percent: Float,
+    subtitle: String,
+    color: Color
+) {
+    val clamped = percent.coerceIn(0f, 100f)
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(modifier = Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val stroke = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = BgDark,
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    style = stroke
+                )
+                drawArc(
+                    color = color,
+                    startAngle = 135f,
+                    sweepAngle = 270f * (clamped / 100f),
+                    useCenter = false,
+                    style = stroke
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${clamped.toInt()}%", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+                Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+            }
+        }
+        Text(subtitle, fontSize = 10.sp, color = TextMuted)
+    }
+}
+
+@Composable
+private fun PowerTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        color = tint.copy(alpha = 0.11f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+        }
+    }
+}
+
+@Composable
 private fun MetricBar(label: String, detail: String, progress: Float) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, fontSize = 12.sp, color = TextMuted)
-            Text(detail, fontSize = 12.sp, color = TextPrimary)
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = TextSecondary)
+            Text(detail, fontSize = 11.sp, color = TextMuted)
         }
         LinearProgressIndicator(
             progress = { progress.coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp),
+                .height(7.dp)
+                .clip(RoundedCornerShape(4.dp)),
             color = if (progress > 0.85f) RedDanger else SkyAccent,
             trackColor = BgDark
         )

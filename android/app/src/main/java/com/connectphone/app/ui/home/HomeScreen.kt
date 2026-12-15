@@ -1,7 +1,9 @@
 package com.connectphone.app.ui.home
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,12 +11,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,273 +51,470 @@ fun HomeScreen(
     var wolSending by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
 
-    Column(
+    // Smooth breathing pulse for the VPN orb
+    val infiniteTransition = rememberInfiniteTransition(label = "vpnPulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (vpnStats.status == VpnStatus.CONNECTING) 850 else 2200,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+
+    val isConnected = vpnStats.status == VpnStatus.CONNECTED
+    val isConnecting = vpnStats.status == VpnStatus.CONNECTING
+    val accentColor = when (vpnStats.status) {
+        VpnStatus.CONNECTED -> GreenOk
+        VpnStatus.CONNECTING -> AmberWarn
+        VpnStatus.ERROR -> RedDanger
+        VpnStatus.DISCONNECTED -> SkyAccent
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgDark)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.14f),
+                        BgDark,
+                        BgDark
+                    )
+                )
+            )
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column {
-                Text("ConnectPhone", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text("VLESS + XTLS-Reality (TLS 1.3)", fontSize = 12.sp, color = SkyAccent)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton(onClick = { showPasteDialog = true }) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = "코드 붙여넣기")
-                }
-                FilledTonalIconButton(onClick = onScanQr) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = "QR 스캔")
-                }
-            }
-        }
-
-        // Big VPN Power Button Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = CardDark),
-            border = BorderStroke(1.dp, CardBorder),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            // Top Brand Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val (ringColor, statusText) = when (vpnStats.status) {
-                    VpnStatus.CONNECTED -> GreenOk to "VPN 연결됨"
-                    VpnStatus.CONNECTING -> AmberWarn to "연결 중..."
-                    VpnStatus.ERROR -> RedDanger to "연결 오류"
-                    VpnStatus.DISCONNECTED -> CardBorder to "연결 안 됨"
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(136.dp)
-                        .clip(CircleShape)
-                        .background(ringColor.copy(alpha = 0.16f))
-                        .clickable(enabled = profile != null) { onToggleVpn() },
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(104.dp)
-                            .clip(CircleShape)
-                            .background(if (vpnStats.status == VpnStatus.CONNECTED) GreenOk else SkyAccent),
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(IndigoGradient),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PowerSettingsNew,
-                            contentDescription = "VPN Toggle",
-                            tint = BgDark,
-                            modifier = Modifier.size(48.dp)
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = Color(0xFF041220),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            "ConnectPhone",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary,
+                            letterSpacing = (-0.4).sp
+                        )
+                        Text(
+                            "VLESS • XTLS-REALITY",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SkyAccent,
+                            letterSpacing = 0.8.sp
                         )
                     }
                 }
 
-                Text(statusText, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-
-                if (profile == null) {
-                    Text(
-                        "먼저 PC 대시보드(http://127.0.0.1:18443)의 QR 코드를 스캔하세요.",
-                        fontSize = 13.sp,
-                        color = TextMuted
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassIconButton(
+                        icon = Icons.Rounded.ContentPaste,
+                        contentDescription = "코드 붙여넣기",
+                        onClick = { showPasteDialog = true }
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onScanQr) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("QR 스캔하기")
-                        }
-                        OutlinedButton(onClick = { showPasteDialog = true }) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("코드 붙여넣기")
-                        }
-                    }
-                } else {
-                    Text(
-                        "${profile.name} • ${profile.activeHost}:${profile.activePort}",
-                        fontSize = 13.sp,
-                        color = TextMuted
+                    GlassIconButton(
+                        icon = Icons.Rounded.QrCodeScanner,
+                        contentDescription = "QR 스캔",
+                        onClick = onScanQr,
+                        tint = SkyAccent
                     )
-                }
-
-                vpnStats.errorMessage?.let { err ->
-                    Text(err, fontSize = 12.sp, color = RedDanger)
-                }
-
-                if (vpnStats.status == VpnStatus.CONNECTED) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        StatBadge("다운로드", formatSpeed(vpnStats.rxSpeedBps), formatBytes(vpnStats.rxBytes))
-                        StatBadge("업로드", formatSpeed(vpnStats.txSpeedBps), formatBytes(vpnStats.txBytes))
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                pingLoading = true
-                                pingStatus = null
-                                runCatching { agentClient.ping() }
-                                    .onSuccess { p ->
-                                        pingStatus = "PC 응답 정상 (${p.machineName}, LAN: ${p.lanIp})"
-                                    }
-                                    .onFailure { e ->
-                                        pingStatus = "PC 응답 실패: ${e.message}"
-                                    }
-                                pingLoading = false
-                            }
-                        },
-                        enabled = !pingLoading
-                    ) {
-                        Icon(Icons.Default.NetworkPing, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (pingLoading) "확인 중..." else "PC 연결 테스트 (Ping)")
-                    }
-
-                    pingStatus?.let {
-                        Text(it, fontSize = 12.sp, color = if (it.contains("정상")) GreenOk else AmberWarn)
-                    }
                 }
             }
-        }
 
-        // Profile Options Card
-        if (profile != null) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = CardDark),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(16.dp)
+            // Hero VPN Power Orb Card
+            GlassCard(
+                borderColor = if (isConnected) GreenOk.copy(alpha = 0.45f) else CardBorder,
+                cornerRadius = 26.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    val statusLabel = when (vpnStats.status) {
+                        VpnStatus.CONNECTED -> "암호화 터널 연결됨"
+                        VpnStatus.CONNECTING -> "보안 터널 수립 중..."
+                        VpnStatus.ERROR -> "연결 오류 발생"
+                        VpnStatus.DISCONNECTED -> "연결 대기 중"
+                    }
+                    StatusPill(label = statusLabel, dotColor = accentColor)
+
+                    // Multi-ring animated VPN Orb
+                    Box(
+                        modifier = Modifier.size(182.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("연결 모드 & 경로", fontWeight = FontWeight.SemiBold, color = SkyAccent)
-                        TextButton(onClick = { showEditDialog = true }) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("서버 편집")
+                        // Outer breathing aura
+                        Box(
+                            modifier = Modifier
+                                .size(176.dp)
+                                .scale(if (isConnected || isConnecting) pulseScale else 1f)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(
+                                            accentColor.copy(alpha = 0.28f),
+                                            accentColor.copy(alpha = 0.04f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+
+                        // Middle crisp ring
+                        Box(
+                            modifier = Modifier
+                                .size(142.dp)
+                                .clip(CircleShape)
+                                .background(BgElevated)
+                                .border(
+                                    width = 2.dp,
+                                    brush = if (isConnected) ConnectedGradient else IndigoGradient,
+                                    shape = CircleShape
+                                )
+                                .clickable(enabled = profile != null) { onToggleVpn() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Inner glowing core button
+                            Box(
+                                modifier = Modifier
+                                    .size(112.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isConnected) ConnectedGradient
+                                        else if (profile != null) IndigoGradient
+                                        else Brush.linearGradient(listOf(CardBorder, CardBorder))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PowerSettingsNew,
+                                        contentDescription = "VPN Toggle",
+                                        tint = if (profile != null) Color(0xFF041220) else TextMuted,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Text(
+                                        text = if (isConnected) "ON" else if (isConnecting) "..." else "CONNECT",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 1.sp,
+                                        color = if (profile != null) Color(0xFF041220) else TextMuted
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Text("VPN 트래픽 모드", fontSize = 12.sp, color = TextMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = profile.vpnMode == VpnMode.FULL_GATEWAY,
-                            onClick = { onSaveProfile(profile.copy(vpnMode = VpnMode.FULL_GATEWAY)) },
-                            label = { Text("전체 인터넷 VPN") }
-                        )
-                        FilterChip(
-                            selected = profile.vpnMode == VpnMode.LOCAL_ONLY,
-                            onClick = { onSaveProfile(profile.copy(vpnMode = VpnMode.LOCAL_ONLY)) },
-                            label = { Text("PC·로컬망 전용") }
-                        )
+                    if (profile == null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                "PC와 페어링하면 바로 VPN을 켤 수 있습니다",
+                                fontSize = 13.sp,
+                                color = TextMuted
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = onScanQr,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SkyAccent)
+                                ) {
+                                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("QR 스캔하기", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { showPasteDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, CardBorderBright)
+                                ) {
+                                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("코드 입력")
+                                }
+                            }
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                profile.name,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                "${profile.activeHost}:${profile.activePort}  •  SNI ${profile.sni}",
+                                fontSize = 12.sp,
+                                color = TextMuted
+                            )
+                        }
                     }
 
-                    Text("접속 경로", fontSize = 12.sp, color = TextMuted)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = !profile.useLanEndpoint,
-                            onClick = { onSaveProfile(profile.copy(useLanEndpoint = false)) },
-                            label = { Text("외부망 (해외/5G)") }
-                        )
-                        FilterChip(
-                            selected = profile.useLanEndpoint,
-                            onClick = { onSaveProfile(profile.copy(useLanEndpoint = true)) },
-                            label = { Text("같은 Wi-Fi (LAN)") }
-                        )
+                    vpnStats.errorMessage?.let { err ->
+                        Surface(
+                            color = RedDanger.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                err,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                fontSize = 12.sp,
+                                color = Color(0xFFFDA4AF)
+                            )
+                        }
                     }
 
-                    Text(
-                        "SNI 위장: ${profile.sni}  •  변경 시 VPN 재연결 후 적용됩니다.",
-                        fontSize = 11.sp,
-                        color = TextMuted
-                    )
+                    // Live Traffic Stats when connected
+                    if (isConnected) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(BgDark)
+                                .padding(vertical = 14.dp, horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            TrafficColumn(
+                                icon = Icons.Rounded.ArrowDownward,
+                                iconColor = TealAccent,
+                                label = "다운로드",
+                                speed = formatSpeed(vpnStats.rxSpeedBps),
+                                total = formatBytes(vpnStats.rxBytes)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(44.dp)
+                                    .background(CardBorder)
+                            )
+                            TrafficColumn(
+                                icon = Icons.Rounded.ArrowUpward,
+                                iconColor = IndigoAccent,
+                                label = "업로드",
+                                speed = formatSpeed(vpnStats.txSpeedBps),
+                                total = formatBytes(vpnStats.txBytes)
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        pingLoading = true
+                                        pingStatus = null
+                                        val t0 = System.currentTimeMillis()
+                                        runCatching { agentClient.ping() }
+                                            .onSuccess { p ->
+                                                val ms = System.currentTimeMillis() - t0
+                                                pingStatus = "연결 정상 • ${ms}ms (${p.machineName})"
+                                            }
+                                            .onFailure { e ->
+                                                pingStatus = "응답 실패: ${e.message}"
+                                            }
+                                        pingLoading = false
+                                    }
+                                },
+                                enabled = !pingLoading,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, CardBorderBright)
+                            ) {
+                                Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (pingLoading) "측정 중..." else "PC 응답 테스트", fontSize = 12.sp)
+                            }
+                        }
+
+                        pingStatus?.let {
+                            Text(
+                                it,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (it.contains("정상")) GreenOk else AmberWarn
+                            )
+                        }
+                    }
                 }
             }
 
-            // Direct Wake-on-LAN Card (works even when PC is powered OFF and VPN is disconnected!)
-            if (profile.mac.isNotBlank()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = CardDark),
-                    border = BorderStroke(1.dp, CardBorder),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
+            // Connection Mode & Route Card
+            if (profile != null) {
+                GlassCard {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text("꺼진 PC 깨우기 (Wake-on-LAN)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
-                                Text("MAC: ${profile.mac} • VPN 없이 직접 전송", fontSize = 11.sp, color = TextMuted)
-                            }
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        wolSending = true
-                                        wolStatus = "매직 패킷 전송 중..."
-                                        runCatching {
-                                            val extHost = if (!profile.useLanEndpoint && profile.host.isNotBlank()) profile.host else null
-                                            WolSender.sendDirectWol(
-                                                macAddress = profile.mac,
-                                                externalHost = extHost,
-                                                wolPort = profile.wolPort,
-                                                includeLanBroadcast = true
-                                            )
-                                        }.onSuccess { report ->
-                                            wolStatus = if (report.sentTargets.isNotEmpty()) {
-                                                "전송 완료 (${report.sentTargets.joinToString(", ")})"
-                                            } else {
-                                                "전송 실패: ${report.errors.joinToString("; ")}"
-                                            }
-                                        }.onFailure { e ->
-                                            wolStatus = "오류: ${e.message}"
-                                        }
-                                        wolSending = false
-                                    }
-                                },
-                                enabled = !wolSending
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = SkyAccent, modifier = Modifier.size(18.dp))
+                                Text("터널 모드 & 경로", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                            }
+                            TextButton(onClick = { showEditDialog = true }) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (wolSending) "전송 중..." else "PC 켜기")
+                                Text("편집", fontSize = 12.sp)
                             }
                         }
-                        wolStatus?.let {
-                            Text(it, fontSize = 11.sp, color = if (it.startsWith("전송 완료")) GreenOk else AmberWarn)
+
+                        Text("트래픽 라우팅", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
+                        SegmentedToggle(
+                            options = listOf("전체 인터넷 VPN", "PC·로컬망 전용"),
+                            selectedIndex = if (profile.vpnMode == VpnMode.FULL_GATEWAY) 0 else 1,
+                            onSelect = { idx ->
+                                onSaveProfile(
+                                    profile.copy(vpnMode = if (idx == 0) VpnMode.FULL_GATEWAY else VpnMode.LOCAL_ONLY)
+                                )
+                            }
+                        )
+
+                        Text("접속 경로", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
+                        SegmentedToggle(
+                            options = listOf("외부망 · 5G/해외", "같은 Wi-Fi (LAN)"),
+                            selectedIndex = if (!profile.useLanEndpoint) 0 else 1,
+                            onSelect = { idx ->
+                                onSaveProfile(profile.copy(useLanEndpoint = idx == 1))
+                            }
+                        )
+                    }
+                }
+
+                // Direct Wake-on-LAN Quick Card (always works even when PC is OFF)
+                if (profile.mac.isNotBlank()) {
+                    GlassCard(borderColor = AmberWarn.copy(alpha = 0.35f)) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(AmberWarn.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = AmberWarn,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text("꺼진 PC 깨우기", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
+                                        Text("WoL • ${profile.mac}", fontSize = 11.sp, color = TextMuted)
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            wolSending = true
+                                            wolStatus = "매직 패킷 전송 중..."
+                                            runCatching {
+                                                val extHost = if (!profile.useLanEndpoint && profile.host.isNotBlank()) profile.host else null
+                                                WolSender.sendDirectWol(
+                                                    macAddress = profile.mac,
+                                                    externalHost = extHost,
+                                                    wolPort = profile.wolPort,
+                                                    includeLanBroadcast = true
+                                                )
+                                            }.onSuccess { report ->
+                                                wolStatus = if (report.sentTargets.isNotEmpty()) {
+                                                    "전송 완료 (${report.sentTargets.joinToString(", ")})"
+                                                } else {
+                                                    "전송 실패: ${report.errors.joinToString("; ")}"
+                                                }
+                                            }.onFailure { e ->
+                                                wolStatus = "오류: ${e.message}"
+                                            }
+                                            wolSending = false
+                                        }
+                                    },
+                                    enabled = !wolSending,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AmberWarn,
+                                        contentColor = Color(0xFF1A1000)
+                                    )
+                                ) {
+                                    Text(if (wolSending) "전송 중" else "PC 켜기", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+
+                            wolStatus?.let {
+                                Text(
+                                    it,
+                                    fontSize = 11.sp,
+                                    color = if (it.startsWith("전송 완료")) GreenOk else AmberWarn
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        feedbackMsg?.let {
-            Text(it, color = SkyAccent, fontSize = 13.sp)
+            feedbackMsg?.let {
+                Text(it, color = TealAccent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+
+            Spacer(Modifier.height(12.dp))
         }
     }
 
@@ -322,10 +523,11 @@ fun HomeScreen(
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
-            title = { Text("페어링 코드 붙여넣기") },
+            containerColor = CardDark,
+            title = { Text("페어링 코드 입력", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("PC 대시보드에서 복사한 connectphone://pair?... 코드를 붙여넣으세요.", fontSize = 13.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("PC 대시보드에서 복사한 connectphone://pair?... 코드를 붙여넣으세요.", fontSize = 13.sp, color = TextSecondary)
                     OutlinedTextField(
                         value = uriText,
                         onValueChange = { uriText = it },
@@ -364,9 +566,13 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
-            title = { Text("서버 주소 및 WoL 편집") },
+            containerColor = CardDark,
+            title = { Text("서버 주소 및 WoL 편집", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("외부 호스트 (공인 IP / DDNS)") })
                     OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("외부 VPN 포트 (예: 443 / 8443)") })
                     OutlinedTextField(value = lanHost, onValueChange = { lanHost = it }, label = { Text("내부 LAN IP") })
@@ -400,10 +606,39 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StatBadge(label: String, speed: String, total: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, fontSize = 11.sp, color = TextMuted)
-        Text(speed, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = SkyAccent)
-        Text(total, fontSize = 11.sp, color = TextMuted)
+private fun GlassIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    tint: Color = TextPrimary
+) {
+    Surface(
+        onClick = onClick,
+        color = CardDark,
+        shape = RoundedCornerShape(13.dp),
+        border = BorderStroke(1.dp, CardBorder),
+        modifier = Modifier.size(42.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun TrafficColumn(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconColor: Color,
+    label: String,
+    speed: String,
+    total: String
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(14.dp))
+            Text(label, fontSize = 11.sp, color = TextMuted)
+        }
+        Text(speed, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = TextPrimary)
+        Text("누적 $total", fontSize = 11.sp, color = TextMuted)
     }
 }
