@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.connectphone.app.data.PcProfile
 import com.connectphone.app.data.SystemMetrics
 import com.connectphone.app.network.PcAgentClient
+import com.connectphone.app.network.WolSender
 import com.connectphone.app.ui.theme.*
 import com.connectphone.app.vpn.VpnStatus
 import kotlinx.coroutines.delay
@@ -62,6 +63,58 @@ fun MonitorScreen(
     ) {
         Text("PC 상태 & 원격 관리", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
 
+        // Direct Wake-on-LAN Card (always available even when VPN is disconnected / PC is OFF)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = CardDark),
+            border = BorderStroke(1.dp, CardBorder),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Wake-on-LAN (꺼진 PC 깨우기)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
+                Text(
+                    "PC가 꺼져 있을 때는 VPN 없이 스마트폰에서 직접 UDP 매직 패킷을 전송합니다.",
+                    fontSize = 12.sp,
+                    color = TextMuted
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = wolMac,
+                        onValueChange = { wolMac = it },
+                        label = { Text("MAC 주소") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                statusMsg = "WoL 매직 패킷 전송 중..."
+                                val extHost = profile?.host?.takeIf { it.isNotBlank() }
+                                val wolPort = profile?.wolPort ?: 9
+                                runCatching {
+                                    val report = WolSender.sendDirectWol(
+                                        macAddress = wolMac,
+                                        externalHost = extHost,
+                                        wolPort = wolPort,
+                                        includeLanBroadcast = true
+                                    )
+                                    // If VPN is connected, also trigger LAN broadcast from PC agent for other LAN PCs
+                                    if (vpnStatus == VpnStatus.CONNECTED) {
+                                        runCatching { agentClient.sendWol(wolMac) }
+                                    }
+                                    report
+                                }.onSuccess { report ->
+                                    statusMsg = "WoL 전송 완료: ${report.sentTargets.joinToString(", ")}"
+                                }.onFailure { statusMsg = "WoL 실패: ${it.message}" }
+                            }
+                        },
+                        enabled = wolMac.isNotBlank()
+                    ) { Text("깨우기") }
+                }
+                statusMsg?.let { Text(it, fontSize = 12.sp, color = GreenOk) }
+            }
+        }
+
         if (vpnStatus != VpnStatus.CONNECTED) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -69,7 +122,7 @@ fun MonitorScreen(
                 border = BorderStroke(1.dp, CardBorder)
             ) {
                 Text(
-                    "VPN이 연결되면 PC의 CPU/메모리/디스크 모니터링, 전원 제어, 원격 명령을 사용할 수 있습니다.",
+                    "VPN이 연결되면 실시간 CPU/메모리/디스크 모니터링, 전원 종료/잠금, 원격 명령을 사용할 수 있습니다.",
                     modifier = Modifier.padding(16.dp),
                     color = TextMuted,
                     fontSize = 13.sp
@@ -120,7 +173,7 @@ fun MonitorScreen(
             }
         }
 
-        // Power & Wake-on-LAN Card
+        // Power Control Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = CardDark),
@@ -128,7 +181,7 @@ fun MonitorScreen(
             shape = RoundedCornerShape(14.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("전원 제어 & Wake-on-LAN", fontWeight = FontWeight.SemiBold, color = SkyAccent)
+                Text("전원 제어", fontWeight = FontWeight.SemiBold, color = SkyAccent)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -160,28 +213,6 @@ fun MonitorScreen(
                         modifier = Modifier.weight(1f)
                     ) { Text("종료", fontSize = 12.sp) }
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = wolMac,
-                        onValueChange = { wolMac = it },
-                        label = { Text("Wake-on-LAN MAC 주소") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                runCatching { agentClient.sendWol(wolMac) }
-                                    .onSuccess { statusMsg = "WoL 매직 패킷을 전송했습니다." }
-                                    .onFailure { statusMsg = "WoL 실패: ${it.message}" }
-                            }
-                        },
-                        enabled = wolMac.isNotBlank()
-                    ) { Text("깨우기") }
-                }
-
-                statusMsg?.let { Text(it, fontSize = 12.sp, color = GreenOk) }
             }
         }
 

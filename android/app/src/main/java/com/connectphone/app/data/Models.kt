@@ -24,6 +24,7 @@ data class PcProfile(
     val sni: String = "www.microsoft.com",
     val token: String = "",
     val mac: String = "",
+    val wolPort: Int = 9,
     val useLanEndpoint: Boolean = false,
     val vpnMode: VpnMode = VpnMode.FULL_GATEWAY
 ) {

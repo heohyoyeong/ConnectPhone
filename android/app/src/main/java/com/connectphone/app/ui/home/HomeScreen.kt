@@ -23,6 +23,7 @@ import com.connectphone.app.data.PairingParser
 import com.connectphone.app.data.PcProfile
 import com.connectphone.app.data.VpnMode
 import com.connectphone.app.network.PcAgentClient
+import com.connectphone.app.network.WolSender
 import com.connectphone.app.ui.theme.*
 import com.connectphone.app.vpn.VpnStats
 import com.connectphone.app.vpn.VpnStatus
@@ -42,6 +43,8 @@ fun HomeScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var pingStatus by remember { mutableStateOf<String?>(null) }
     var pingLoading by remember { mutableStateOf(false) }
+    var wolStatus by remember { mutableStateOf<String?>(null) }
+    var wolSending by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
 
     Column(
@@ -247,6 +250,66 @@ fun HomeScreen(
                     )
                 }
             }
+
+            // Direct Wake-on-LAN Card (works even when PC is powered OFF and VPN is disconnected!)
+            if (profile.mac.isNotBlank()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = CardDark),
+                    border = BorderStroke(1.dp, CardBorder),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("꺼진 PC 깨우기 (Wake-on-LAN)", fontWeight = FontWeight.SemiBold, color = SkyAccent)
+                                Text("MAC: ${profile.mac} • VPN 없이 직접 전송", fontSize = 11.sp, color = TextMuted)
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        wolSending = true
+                                        wolStatus = "매직 패킷 전송 중..."
+                                        runCatching {
+                                            val extHost = if (!profile.useLanEndpoint && profile.host.isNotBlank()) profile.host else null
+                                            WolSender.sendDirectWol(
+                                                macAddress = profile.mac,
+                                                externalHost = extHost,
+                                                wolPort = profile.wolPort,
+                                                includeLanBroadcast = true
+                                            )
+                                        }.onSuccess { report ->
+                                            wolStatus = if (report.sentTargets.isNotEmpty()) {
+                                                "전송 완료 (${report.sentTargets.joinToString(", ")})"
+                                            } else {
+                                                "전송 실패: ${report.errors.joinToString("; ")}"
+                                            }
+                                        }.onFailure { e ->
+                                            wolStatus = "오류: ${e.message}"
+                                        }
+                                        wolSending = false
+                                    }
+                                },
+                                enabled = !wolSending
+                            ) {
+                                Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (wolSending) "전송 중..." else "PC 켜기")
+                            }
+                        }
+                        wolStatus?.let {
+                            Text(it, fontSize = 11.sp, color = if (it.startsWith("전송 완료")) GreenOk else AmberWarn)
+                        }
+                    }
+                }
+            }
         }
 
         feedbackMsg?.let {
@@ -296,17 +359,21 @@ fun HomeScreen(
         var lanHost by remember { mutableStateOf(profile.lanHost) }
         var lanPort by remember { mutableStateOf(profile.lanPort.toString()) }
         var sni by remember { mutableStateOf(profile.sni) }
+        var mac by remember { mutableStateOf(profile.mac) }
+        var wolPort by remember { mutableStateOf(profile.wolPort.toString()) }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
-            title = { Text("서버 주소 및 SNI 편집") },
+            title = { Text("서버 주소 및 WoL 편집") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("외부 호스트 (공인 IP / DDNS)") })
-                    OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("외부 포트 (예: 443 / 8443)") })
+                    OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("외부 VPN 포트 (예: 443 / 8443)") })
                     OutlinedTextField(value = lanHost, onValueChange = { lanHost = it }, label = { Text("내부 LAN IP") })
                     OutlinedTextField(value = lanPort, onValueChange = { lanPort = it }, label = { Text("내부 LAN 포트") })
                     OutlinedTextField(value = sni, onValueChange = { sni = it }, label = { Text("Reality SNI") })
+                    OutlinedTextField(value = mac, onValueChange = { mac = it }, label = { Text("PC MAC 주소 (WoL)") })
+                    OutlinedTextField(value = wolPort, onValueChange = { wolPort = it }, label = { Text("외부 WoL UDP 포트 (기본 9)") })
                 }
             },
             confirmButton = {
@@ -317,7 +384,9 @@ fun HomeScreen(
                             port = port.toIntOrNull() ?: profile.port,
                             lanHost = lanHost.trim(),
                             lanPort = lanPort.toIntOrNull() ?: profile.lanPort,
-                            sni = sni.trim().ifBlank { profile.sni }
+                            sni = sni.trim().ifBlank { profile.sni },
+                            mac = mac.trim(),
+                            wolPort = wolPort.toIntOrNull() ?: profile.wolPort
                         )
                     )
                     showEditDialog = false
