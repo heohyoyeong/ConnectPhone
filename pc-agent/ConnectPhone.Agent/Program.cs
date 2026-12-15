@@ -5,7 +5,12 @@ using System.Text.Json;
 using ConnectPhone.Agent.Models;
 using ConnectPhone.Agent.Services;
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory,
+    WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot")
+});
 
 var configService = new ConfigService();
 var agentPort = configService.GetConfig().AgentApiPort;
