@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
             ConnectPhoneTheme {
                 val profile by profileStore.profile.collectAsState()
                 val vpnStats by VpnStateHolder.state.collectAsState()
-                var currentTab by remember { mutableIntStateOf(0) }
+                var currentTab by remember { mutableIntStateOf(if (profile != null) 1 else 0) }
                 val scannerOpen by showQrScanner
 
                 if (scannerOpen) {
@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
                             runCatching { PairingParser.parseUri(contents) }
                                 .onSuccess { parsed ->
                                     profileStore.save(parsed)
+                                    currentTab = 1
                                     Toast.makeText(this, "${parsed.name} 페어링 완료!", Toast.LENGTH_SHORT).show()
                                 }
                                 .onFailure { e ->
@@ -132,7 +133,7 @@ class MainActivity : ComponentActivity() {
                                     onSaveProfile = { profileStore.save(it) }
                                 )
                                 1 -> RemoteDesktopScreen(
-                                    vpnStatus = vpnStats.status,
+                                    profile = profile,
                                     agentClient = agentClient
                                 )
                                 2 -> FilesScreen(
@@ -187,7 +188,7 @@ private fun FloatingGlassNavBar(
 ) {
     val tabs = remember {
         listOf(
-            NavTab("VPN", Icons.Rounded.Shield),
+            NavTab("페어링", Icons.Rounded.Shield),
             NavTab("원격화면", Icons.Rounded.DesktopWindows),
             NavTab("파일", Icons.Rounded.Folder),
             NavTab("PC관리", Icons.Rounded.Memory)

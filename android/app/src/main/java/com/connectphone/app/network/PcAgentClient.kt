@@ -31,7 +31,7 @@ class PcAgentClient(private val tokenProvider: () -> String) {
         .build()
 
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
-        .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", ConnectPhoneVpnService.LOCAL_PROXY_PORT)))
+         .proxy(Proxy.NO_PROXY)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
@@ -147,6 +147,7 @@ class PcAgentClient(private val tokenProvider: () -> String) {
     suspend fun getDisplays(): List<DisplayInfo> = getJson("/api/desktop/displays")
 
     fun openDesktopWebSocket(
+        port: Int,
         display: Int = 0,
         width: Int = 1280,
         quality: Int = 55,
@@ -154,7 +155,7 @@ class PcAgentClient(private val tokenProvider: () -> String) {
         listener: WebSocketListener
     ): WebSocket {
         val token = enc(tokenProvider())
-        val url = "ws://10.254.0.1:18443/ws/desktop?display=$display&width=$width&quality=$quality&fps=$fps&token=$token"
+        val url = "ws://127.0.0.1:$port/ws/desktop?display=$display&width=$width&quality=$quality&fps=$fps&token=$token"
         val req = Request.Builder().url(url).build()
         return wsClient.newWebSocket(req, listener)
     }

@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connectphone.app.network.PcAgentClient
 import com.connectphone.app.ui.theme.*
-import com.connectphone.app.vpn.VpnStatus
+import com.connectphone.app.data.PcProfile
+import com.connectphone.app.vpn.buildSingBoxClientConfig
+import kotlinx.coroutines.*
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -40,7 +42,7 @@ import org.json.JSONObject
 
 @Composable
 fun RemoteDesktopScreen(
-    vpnStatus: VpnStatus,
+    profile: PcProfile?,
     agentClient: PcAgentClient
 ) {
     var connected by remember { mutableStateOf(false) }
@@ -57,57 +59,91 @@ fun RemoteDesktopScreen(
         activeWs?.send(obj.toString())
     }
 
-    fun disconnect() {
-        activeWs?.close(1000, "User disconnect")
-        activeWs = null
-        connected = false
-        statusText = "연결 종료됨"
-    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var wanted by remember(profile) { mutableStateOf(profile != null) }
 
-    fun connect() {
-        disconnect()
-        val (w, q, fps) = when (qualityPreset) {
-            0 -> Triple(960, 40, 10)
-            2 -> Triple(1600, 70, 15)
-            else -> Triple(1280, 55, 12)
-        }
-        statusText = "스트림 연결 중..."
-        activeWs = agentClient.openDesktopWebSocket(
-            display = displayIndex,
-            width = w,
-            quality = q,
-            fps = fps,
-            listener = object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    connected = true
-                    statusText = "실시간 스트리밍 중"
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    val arr = bytes.toByteArray()
-                    val bmp = BitmapFactory.decodeByteArray(arr, 0, arr.size)
-                    if (bmp != null) {
-                        frameBitmap = bmp.asImageBitmap()
+    LaunchedEffect(profile, wanted) {
+        val pc = profile ?: return@LaunchedEffect
+        if (!wanted) return@LaunchedEffect
+        val endpoints = listOf(pc, pc.copy(useLanEndpoint = !pc.useLanEndpoint))
+            .distinctBy { it.activeHost to it.activePort }
+        var attempt = 0
+        while (isActive) {
+            val endpoint = endpoints[attempt % endpoints.size]
+            statusText = "PC 연결 중…"
+            val finished = CompletableDeferred<String>()
+            val lastFrame = java.util.concurrent.atomic.AtomicLong()
+            try {
+                withContext(Dispatchers.IO) {
+                    val port = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+                    val config = java.io.File.createTempFile("desktop", ".json", context.cacheDir)
+                    try {
+                        config.writeText(buildSingBoxClientConfig(endpoint, port))
+                        val binary = java.io.File(context.applicationInfo.nativeLibraryDir, "libsingbox.so")
+                        val process = ProcessBuilder(binary.path, "run", "-c", config.path)
+                            .redirectErrorStream(true).redirectOutput(java.io.File("/dev/null")).start()
+                        try {
+                            withTimeoutOrNull(4000) {
+                                while (process.isAlive) {
+                                    if (runCatching { java.net.Socket("127.0.0.1", port).close() }.isSuccess) break
+                                    delay(75)
+                                }
+                                true
+                            } ?: error("통신 시작 지연")
+                            check(process.isAlive) { "통신 시작 실패" }
+                            val (w, q, fps) = when (qualityPreset) {
+                                0 -> Triple(960, 40, 10)
+                                2 -> Triple(1600, 70, 15)
+                                else -> Triple(1280, 55, 12)
+                            }
+                            val session = coroutineContext.job
+                            activeWs = agentClient.openDesktopWebSocket(port, displayIndex, w, q, fps,
+                                object : WebSocketListener() {
+                                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                                        val data = bytes.toByteArray()
+                                        val image = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return
+                                        if (!session.isActive || finished.isCompleted) return
+                                        lastFrame.set(android.os.SystemClock.elapsedRealtime())
+                                        frameBitmap = image.asImageBitmap()
+                                        connected = true
+                                        statusText = "연결됨"
+                                    }
+                                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                        finished.complete(if (response?.code in listOf(401, 403)) "QR 재등록 필요" else "연결 실패")
+                                    }
+                                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                        finished.complete("연결 종료")
+                                    }
+                                })
+                            val start = android.os.SystemClock.elapsedRealtime()
+                            while (!finished.isCompleted) {
+                                delay(500)
+                                if (!process.isAlive || android.os.SystemClock.elapsedRealtime() - maxOf(start, lastFrame.get()) > 12000)
+                                    finished.complete("화면 응답 없음")
+                            }
+                        } finally {
+                            process.destroyForcibly()
+                        }
+                    } finally {
+                        config.delete()
                     }
                 }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    connected = false
-                    statusText = "오류: ${t.message ?: "연결 실패"}"
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    connected = false
-                    statusText = "연결 종료됨"
-                }
+                statusText = finished.await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                statusText = "통신 시작 실패"
+            } finally {
+                activeWs?.cancel()
+                activeWs = null
+                connected = false
+                frameBitmap = null
             }
-        )
+            attempt = if (lastFrame.get() != 0L) 0 else attempt + 1
+            statusText += " · 재시도 중"
+            delay(1000L shl attempt.coerceAtMost(3))
+        }
     }
-
-    DisposableEffect(Unit) {
-        onDispose { disconnect() }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -165,8 +201,8 @@ fun RemoteDesktopScreen(
                     }
 
                     Button(
-                        onClick = { if (connected) disconnect() else connect() },
-                        enabled = vpnStatus == VpnStatus.CONNECTED || connected,
+                        onClick = { wanted = !wanted },
+                        enabled = profile != null,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (connected) RedDanger else SkyAccent,
@@ -174,7 +210,7 @@ fun RemoteDesktopScreen(
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                     ) {
-                        Text(if (connected) "종료" else "연결", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(if (wanted) "종료" else "연결", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -278,14 +314,15 @@ fun RemoteDesktopScreen(
                             )
                         }
                         Text(
-                            if (vpnStatus != VpnStatus.CONNECTED) "VPN 연결이 필요합니다" else "원격 화면 준비 완료",
+                            if (profile == null) "PC 등록 필요" else if (wanted) statusText else "연결 중지됨",
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
                             color = TextPrimary
                         )
                         Text(
-                            if (vpnStatus != VpnStatus.CONNECTED)
-                                "VPN 탭에서 PC에 연결한 뒤 원격 화면을 시작할 수 있습니다."
+                            if (profile == null)
+                                "페어링 탭에서 PC의 QR 코드를 스캔하세요."
+                            else if (wanted) "PC가 켜져 있고 에이전트가 실행 중인지 확인하세요."
                             else
                                 "우측 상단 '연결' 버튼을 누르면 실시간 PC 화면과 마우스·키보드 제어가 시작됩니다.",
                             color = TextMuted,

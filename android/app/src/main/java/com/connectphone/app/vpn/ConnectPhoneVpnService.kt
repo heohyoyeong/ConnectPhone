@@ -252,61 +252,6 @@ class ConnectPhoneVpnService : VpnService() {
         return false
     }
 
-    private fun buildSingBoxClientConfig(profile: PcProfile): String {
-        val root = JSONObject()
-        root.put("log", JSONObject().put("level", "info").put("timestamp", true))
-
-        val inbound = JSONObject()
-            .put("type", "mixed")
-            .put("tag", "mixed-in")
-            .put("listen", "127.0.0.1")
-            .put("listen_port", LOCAL_PROXY_PORT)
-        root.put("inbounds", JSONArray().put(inbound))
-
-        val reality = JSONObject()
-            .put("enabled", true)
-            .put("public_key", profile.pbk)
-            .put("short_id", profile.sid)
-
-        val utls = JSONObject()
-            .put("enabled", true)
-            .put("fingerprint", "chrome")
-
-        val tls = JSONObject()
-            .put("enabled", true)
-            .put("server_name", profile.sni)
-            .put("utls", utls)
-            .put("reality", reality)
-
-        val vless = JSONObject()
-            .put("type", "vless")
-            .put("tag", "proxy")
-            .put("server", profile.activeHost)
-            .put("server_port", profile.activePort)
-            .put("uuid", profile.uuid)
-            .put("flow", "xtls-rprx-vision")
-            .put("tls", tls)
-
-        val direct = JSONObject()
-            .put("type", "direct")
-            .put("tag", "direct")
-
-        root.put("outbounds", JSONArray().put(vless).put(direct))
-
-        // Sniff traffic and reject QUIC (UDP 443) so browsers/apps fall back instantly to fast HTTP/2 TCP over XTLS-Vision
-        val rules = JSONArray()
-            .put(JSONObject().put("action", "sniff"))
-            .put(
-                JSONObject()
-                    .put("network", "udp")
-                    .put("port", JSONArray().put(443))
-                    .put("action", "reject")
-            )
-        root.put("route", JSONObject().put("rules", rules).put("final", "proxy"))
-
-        return root.toString(2)
-    }
-
     private fun buildHevTunnelYaml(enableMapDns: Boolean): String {
         val mapDnsBlock = if (enableMapDns) {
             """
@@ -403,4 +348,64 @@ class ConnectPhoneVpnService : VpnService() {
             context.startService(intent)
         }
     }
+}
+
+internal fun buildSingBoxClientConfig(profile: PcProfile, desktopPort: Int? = null): String {
+    val root = JSONObject()
+    root.put("log", JSONObject().put("level", "info").put("timestamp", true))
+
+    val inbound = JSONObject()
+        .put("type", "mixed")
+        .put("tag", "mixed-in")
+        .put("listen", "127.0.0.1")
+        .put("listen_port", ConnectPhoneVpnService.LOCAL_PROXY_PORT)
+    if (desktopPort != null) {
+        inbound.put("type", "direct").put("network", "tcp")
+            .put("listen_port", desktopPort)
+            .put("override_address", "10.254.0.1").put("override_port", 18443)
+    }
+    root.put("inbounds", JSONArray().put(inbound))
+
+    val reality = JSONObject()
+        .put("enabled", true)
+        .put("public_key", profile.pbk)
+        .put("short_id", profile.sid)
+
+    val utls = JSONObject()
+        .put("enabled", true)
+        .put("fingerprint", "chrome")
+
+    val tls = JSONObject()
+        .put("enabled", true)
+        .put("server_name", profile.sni)
+        .put("utls", utls)
+        .put("reality", reality)
+
+    val vless = JSONObject()
+        .put("type", "vless")
+        .put("tag", "proxy")
+        .put("server", profile.activeHost)
+        .put("server_port", profile.activePort)
+        .put("uuid", profile.uuid)
+        .put("flow", "xtls-rprx-vision")
+        .put("tls", tls)
+
+    val direct = JSONObject()
+        .put("type", "direct")
+        .put("tag", "direct")
+
+    root.put("outbounds", JSONArray().put(vless).put(direct))
+
+    // Sniff traffic and reject QUIC (UDP 443) so browsers/apps fall back instantly to fast HTTP/2 TCP over XTLS-Vision
+    val rules = JSONArray()
+        .put(JSONObject().put("action", "sniff"))
+        .put(
+            JSONObject()
+                .put("network", "udp")
+                .put("port", JSONArray().put(443))
+                .put("action", "reject")
+        )
+    if (desktopPort == null) root.put("route", JSONObject().put("rules", rules).put("final", "proxy"))
+
+    return root.toString(2)
 }
