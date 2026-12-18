@@ -6,6 +6,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -216,76 +225,102 @@ fun RemoteDesktopScreen(
             }
         }
 
-        // Viewport Canvas
+        val bmp = frameBitmap
+        val aspect = bmp?.let { it.width.toFloat() / it.height } ?: 1f
+        val center = Offset(viewSize.width / 2f, viewSize.height / 2f)
+        val fitWidth = minOf(viewSize.width.toFloat(), viewSize.height * aspect)
+        val fitHeight = fitWidth / aspect
+        var zoom by remember(viewSize, aspect, displayIndex) { mutableStateOf(1f) }
+        var pan by remember(viewSize, aspect, displayIndex) { mutableStateOf(Offset.Zero) }
+
+        fun transform(focus: Offset, movement: Offset, factor: Float) {
+            val next = (zoom * factor).coerceIn(1f, 6f)
+            val relative = focus - center
+            val shift = relative + movement + (pan - relative) * (next / zoom)
+            val limitX = maxOf(0f, fitWidth * next / 2 - center.x)
+            val limitY = maxOf(0f, fitHeight * next / 2 - center.y)
+            pan = Offset(shift.x.coerceIn(-limitX, limitX), shift.y.coerceIn(-limitY, limitY))
+            zoom = next
+        }
+
+        fun desktopPoint(position: Offset): Offset? {
+            val local = (position - center - pan) / zoom
+            val x = local.x / fitWidth + 0.5f
+            val y = local.y / fitHeight + 0.5f
+            return if (x in 0f..1f && y in 0f..1f) Offset(x, y) else null
+        }
+
+        fun click(position: Offset, button: String, action: String) {
+            if (!connected) return
+            val msg = JSONObject().put("type", "mouse_btn").put("button", button).put("action", action)
+            if (!trackpadMode) {
+                val point = desktopPoint(position) ?: return
+                msg.put("x", point.x.toDouble()).put("y", point.y.toDouble())
+            }
+            sendJson(msg)
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
                 .background(Color(0xFF04060B))
                 .onSizeChanged { viewSize = it }
-                .pointerInput(connected, trackpadMode) {
+                .pointerInput(connected, viewSize, aspect, displayIndex) {
+                    if (!connected) return@pointerInput
+                    // Claim the whole pinch before tap/drag recognizers, including the last finger up.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var pinching = false
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) pinching = true
+                            if (pinching) {
+                                if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
+                                    transform(event.calculateCentroid(useCurrent = false),
+                                        event.calculatePan(), event.calculateZoom())
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(connected, trackpadMode, viewSize, aspect, displayIndex) {
                     detectTapGestures(
-                        onTap = { offset ->
-                            if (!connected) return@detectTapGestures
-                            if (trackpadMode) {
-                                sendJson(JSONObject().put("type", "mouse_btn").put("button", "left").put("action", "click"))
-                            } else {
-                                val nx = (offset.x / viewSize.width.coerceAtLeast(1)).toDouble()
-                                val ny = (offset.y / viewSize.height.coerceAtLeast(1)).toDouble()
-                                sendJson(
-                                    JSONObject().put("type", "mouse_btn")
-                                        .put("button", "left").put("action", "click")
-                                        .put("x", nx).put("y", ny)
-                                )
-                            }
-                        },
-                        onDoubleTap = { offset ->
-                            if (!connected) return@detectTapGestures
-                            val obj = JSONObject().put("type", "mouse_btn").put("button", "left").put("action", "double")
-                            if (!trackpadMode) {
-                                obj.put("x", (offset.x / viewSize.width.coerceAtLeast(1)).toDouble())
-                                obj.put("y", (offset.y / viewSize.height.coerceAtLeast(1)).toDouble())
-                            }
-                            sendJson(obj)
-                        },
-                        onLongPress = { offset ->
-                            if (!connected) return@detectTapGestures
-                            val obj = JSONObject().put("type", "mouse_btn").put("button", "right").put("action", "click")
-                            if (!trackpadMode) {
-                                obj.put("x", (offset.x / viewSize.width.coerceAtLeast(1)).toDouble())
-                                obj.put("y", (offset.y / viewSize.height.coerceAtLeast(1)).toDouble())
-                            }
-                            sendJson(obj)
-                        }
+                        onTap = { click(it, "left", "click") },
+                        onDoubleTap = { click(it, "left", "double") },
+                        onLongPress = { click(it, "right", "click") }
                     )
                 }
-                .pointerInput(connected, trackpadMode) {
+                .pointerInput(connected, trackpadMode, viewSize, aspect, displayIndex) {
                     detectDragGestures { change, dragAmount ->
-                        if (!connected) return@detectDragGestures
+                        if (!connected || change.isConsumed) return@detectDragGestures
                         change.consume()
                         if (trackpadMode) {
-                            sendJson(
-                                JSONObject().put("type", "mouse_rel")
-                                    .put("dx", (dragAmount.x * 1.6f).toInt())
-                                    .put("dy", (dragAmount.y * 1.6f).toInt())
-                            )
+                            sendJson(JSONObject().put("type", "mouse_rel")
+                                .put("dx", (dragAmount.x * 1.6f).toInt())
+                                .put("dy", (dragAmount.y * 1.6f).toInt()))
                         } else {
-                            val pos = change.position
-                            val nx = (pos.x / viewSize.width.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
-                            val ny = (pos.y / viewSize.height.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
-                            sendJson(JSONObject().put("type", "mouse_move").put("x", nx).put("y", ny))
+                            val point = desktopPoint(change.position) ?: return@detectDragGestures
+                            sendJson(JSONObject().put("type", "mouse_move")
+                                .put("x", point.x.toDouble()).put("y", point.y.toDouble()))
                         }
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            val bmp = frameBitmap
             if (bmp != null) {
                 Image(
                     bitmap = bmp,
                     contentDescription = "Remote PC Screen",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                    }
                 )
             } else {
                 GlassCard(
@@ -346,6 +381,9 @@ fun RemoteDesktopScreen(
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 KeyCap("키보드", accent = true) { showTextDialog = true }
+                KeyCap("−") { transform(center, Offset.Zero, 1f / 1.5f) }
+                KeyCap("${(zoom * 100).toInt()}% ↺") { transform(center, Offset.Zero, 0f) }
+                KeyCap("+") { transform(center, Offset.Zero, 1.5f) }
                 KeyCap("좌클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "left").put("action", "click")) }
                 KeyCap("우클릭") { sendJson(JSONObject().put("type", "mouse_btn").put("button", "right").put("action", "click")) }
                 KeyCap("휠 ↑") { sendJson(JSONObject().put("type", "mouse_scroll").put("delta", 240)) }
