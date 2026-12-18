@@ -69,36 +69,20 @@ jobs:
             chmod +x "android/app/src/main/jniLibs/${abi}/libsingbox.so"
           done
 
-      - name: Restore or create persistent debug keystore cache
-        id: cache-keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: connectphone-debug-keystore-v1
-
-      - name: Configure optional release signing
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        shell: bash
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > android/app/release.keystore
-            echo "USE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
-          else
-            echo "USE_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
-          fi
-
       - name: Determine release tag
         id: rel_tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         shell: bash
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-          elif [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
           else
             TAG="v1.0.${GITHUB_RUN_NUMBER}"
           fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           VER_NAME="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
@@ -111,12 +95,30 @@ jobs:
           APP_VERSION_NAME: ${{ steps.rel_tag.outputs.version_name }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
-      - name: Verify APK output
+      - name: Sign release and verify pinned certificate
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.rel_tag.outputs.version_name }}
+        shell: bash
         run: |
-          ls -lh android/app/build/outputs/apk/debug/ConnectPhone.apk
-
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_B64:?Missing Android signing key}" "${SIGNING_PASSWORD:?Missing signing password}"
+          key="$RUNNER_TEMP/connectphone.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key"
+          unset KEYSTORE_B64
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          apk="android/app/build/outputs/apk/release/ConnectPhone-v${APP_VERSION_NAME}.apk"
+          "$tools/zipalign" -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias connectphone \
+            --ks-pass env:SIGNING_PASSWORD --out ConnectPhone.apk "$RUNNER_TEMP/aligned.apk"
+          cert=$("$tools/apksigner" verify --print-certs ConnectPhone.apk)
+          echo "$cert"
+          grep -Fxiq 'Signer #1 certificate SHA-256 digest: d8f4618a8d92304245c8873a9738cf7ffbd0865417afc55711a047bb7a1b548c' <<< "$cert"
       - name: Publish GitHub Release for Obtainium
         uses: softprops/action-gh-release@v2
         with:
@@ -124,9 +126,10 @@ jobs:
           name: "ConnectPhone ${{ steps.rel_tag.outputs.tag }}"
           body: |
             ## ConnectPhone Android APK (${{ steps.rel_tag.outputs.tag }})
-            - VLESS + XTLS-Reality (TLS 1.3) VPN + PC 원격 화면/파일/모니터링/직접 UDP Wake-on-LAN
+            - 저장된 PC에 자동 연결하고 화면이 끊기면 재시도합니다.
+            - v1.0.4 이하에서 전환할 때는 PC 페어링 QR을 먼저 준비한 뒤 기존 앱을 삭제하고 새로 설치하세요. 저장된 설정은 삭제됩니다.
             - **Obtainium**에서 `https://github.com/${{ github.repository }}` 추가 시 자동 업데이트 지원
           files: |
-            android/app/build/outputs/apk/debug/ConnectPhone.apk
+            ConnectPhone.apk
           prerelease: false
           draft: false
