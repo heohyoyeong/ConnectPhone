@@ -49,6 +49,14 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 
+private data class DesktopQuality(val width: Int, val jpegQuality: Int, val fps: Int)
+
+private val desktopQuality = listOf(
+    DesktopQuality(1280, 55, 10),
+    DesktopQuality(1600, 75, 12),
+    DesktopQuality(1920, 90, 8)
+)
+
 @Composable
 fun RemoteDesktopScreen(
     profile: PcProfile?,
@@ -58,7 +66,11 @@ fun RemoteDesktopScreen(
     var statusText by remember { mutableStateOf("연결 대기") }
     var frameBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var trackpadMode by remember { mutableStateOf(false) }
-    var qualityPreset by remember { mutableIntStateOf(1) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val preferences = remember { context.getSharedPreferences("desktop", 0) }
+    var qualityPreset by remember {
+        mutableIntStateOf(preferences.getInt("quality", 2).coerceIn(0, 2))
+    }
     var displayIndex by remember { mutableIntStateOf(0) }
     var showTextDialog by remember { mutableStateOf(false) }
     var viewSize by remember { mutableStateOf(IntSize(1, 1)) }
@@ -68,7 +80,7 @@ fun RemoteDesktopScreen(
         activeWs?.send(obj.toString())
     }
 
-    val context = androidx.compose.ui.platform.LocalContext.current
+
     var wanted by remember(profile) { mutableStateOf(profile != null) }
 
     LaunchedEffect(profile, wanted) {
@@ -100,11 +112,7 @@ fun RemoteDesktopScreen(
                                 true
                             } ?: error("통신 시작 지연")
                             check(process.isAlive) { "통신 시작 실패" }
-                            val (w, q, fps) = when (qualityPreset) {
-                                0 -> Triple(960, 40, 10)
-                                2 -> Triple(1600, 70, 15)
-                                else -> Triple(1280, 55, 12)
-                            }
+                            val (w, q, fps) = desktopQuality[qualityPreset]
                             val session = coroutineContext.job
                             activeWs = agentClient.openDesktopWebSocket(port, displayIndex, w, q, fps,
                                 object : WebSocketListener() {
@@ -184,7 +192,7 @@ fun RemoteDesktopScreen(
                     )
                     Column {
                         Text("원격 데스크톱", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = TextPrimary)
-                        Text(statusText, fontSize = 11.sp, color = if (connected) GreenOk else TextMuted)
+                        Text(frameBitmap?.let { "${it.width} × ${it.height}" } ?: statusText, fontSize = 11.sp, color = if (connected) GreenOk else TextMuted)
                     }
                 }
 
@@ -199,12 +207,9 @@ fun RemoteDesktopScreen(
                         highlighted = false
                     ) {
                         qualityPreset = (qualityPreset + 1) % 3
+                        preferences.edit().putInt("quality", qualityPreset).apply()
                         if (connected) {
-                            val (w, q, fps) = when (qualityPreset) {
-                                0 -> Triple(960, 40, 10)
-                                2 -> Triple(1600, 70, 15)
-                                else -> Triple(1280, 55, 12)
-                            }
+                            val (w, q, fps) = desktopQuality[qualityPreset]
                             sendJson(JSONObject().put("type", "config").put("width", w).put("quality", q).put("fps", fps))
                         }
                     }
