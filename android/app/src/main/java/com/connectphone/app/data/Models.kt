@@ -26,7 +26,8 @@ data class PcProfile(
     val mac: String = "",
     val wolPort: Int = 9,
     val useLanEndpoint: Boolean = false,
-    val vpnMode: VpnMode = VpnMode.FULL_GATEWAY
+    val vpnMode: VpnMode = VpnMode.FULL_GATEWAY,
+    val webCompatibility: Boolean = false
 ) {
     val activeHost: String
         get() = if (useLanEndpoint && lanHost.isNotBlank()) lanHost else host.ifBlank { lanHost }

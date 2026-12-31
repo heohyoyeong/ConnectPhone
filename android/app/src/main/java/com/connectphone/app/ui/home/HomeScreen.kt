@@ -166,8 +166,8 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     val statusLabel = when (vpnStats.status) {
-                        VpnStatus.CONNECTED -> "암호화 터널 연결됨"
-                        VpnStatus.CONNECTING -> "보안 터널 수립 중..."
+                        VpnStatus.CONNECTED -> "PC 터널 연결됨"
+                        VpnStatus.CONNECTING -> if (vpnStats.errorMessage == null) "터널 응답 확인 중…" else "연결 재확인 중"
                         VpnStatus.ERROR -> "연결 오류 발생"
                         VpnStatus.DISCONNECTED -> "연결 대기 중"
                     }
@@ -280,7 +280,7 @@ fun HomeScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                "${profile.activeHost}:${profile.activePort}  •  SNI ${profile.sni}",
+                                vpnStats.activeEndpoint.ifBlank { "${profile.activeHost}:${profile.activePort}" },
                                 fontSize = 12.sp,
                                 color = TextMuted
                             )
@@ -343,11 +343,13 @@ fun HomeScreen(
                                     scope.launch {
                                         pingLoading = true
                                         pingStatus = null
-                                        val t0 = System.currentTimeMillis()
-                                        runCatching { agentClient.ping() }
-                                            .onSuccess { p ->
-                                                val ms = System.currentTimeMillis() - t0
-                                                pingStatus = "연결 정상 • ${ms}ms (${p.machineName})"
+                                        runCatching {
+                                            agentClient.verifyPc()
+                                            agentClient.verifyWeb()
+                                        }
+                                            .onSuccess { web ->
+                                                pingStatus = if (web) "PC 및 외부 HTTPS 정상 · 웹이 안 열리면 웹 호환 모드를 켜세요."
+                                                else "PC 응답 정상 · 외부 HTTPS 확인 실패"
                                             }
                                             .onFailure { e ->
                                                 pingStatus = "응답 실패: ${e.message}"
@@ -361,7 +363,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (pingLoading) "측정 중..." else "PC 응답 테스트", fontSize = 12.sp)
+                                Text(if (pingLoading) "확인 중…" else "PC 및 웹 연결 확인", fontSize = 12.sp)
                             }
                         }
 
@@ -370,7 +372,7 @@ fun HomeScreen(
                                 it,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (it.contains("정상")) GreenOk else AmberWarn
+                                color = if (it.startsWith("PC 및 외부 HTTPS 정상")) GreenOk else AmberWarn
                             )
                         }
                     }
@@ -416,12 +418,28 @@ fun HomeScreen(
 
                         Text("접속 경로", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextMuted)
                         SegmentedToggle(
-                            options = listOf("외부망 · 5G/해외", "같은 Wi-Fi (LAN)"),
+                            options = listOf("외부망 · 해외 Wi-Fi", "PC와 같은 공유기"),
                             selectedIndex = if (!profile.useLanEndpoint) 0 else 1,
                             onSelect = { idx ->
                                 onSaveProfile(profile.copy(useLanEndpoint = idx == 1))
                             }
                         )
+                        if (profile.vpnMode == VpnMode.FULL_GATEWAY) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("웹 호환 모드", color = TextPrimary, fontSize = 14.sp)
+                                    Text("특정 Wi-Fi에서 웹이 열리지 않을 때 켜세요. 지원 앱은 PC를 통해 주소를 조회합니다.",
+                                        color = TextMuted, fontSize = 12.sp)
+                                }
+                                Switch(
+                                    checked = profile.webCompatibility,
+                                    onCheckedChange = { onSaveProfile(profile.copy(webCompatibility = it)) }
+                                )
+                            }
+                        }
+                        if (isConnected || isConnecting) {
+                            Text("설정을 변경한 뒤 VPN을 껐다가 다시 켜세요.", color = AmberWarn, fontSize = 12.sp)
+                        }
                     }
                 }
 

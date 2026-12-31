@@ -3,6 +3,7 @@ package com.connectphone.app.network
 import com.connectphone.app.data.*
 import com.connectphone.app.vpn.ConnectPhoneVpnService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.*
@@ -31,11 +32,46 @@ class PcAgentClient(private val tokenProvider: () -> String) {
         .build()
 
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
-         .proxy(Proxy.NO_PROXY)
+        .proxy(Proxy.NO_PROXY)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
+
+    // Fresh connections test the current network, not a pooled connection from the previous Wi-Fi.
+    private val probeClient = httpClient.newBuilder()
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .callTimeout(6, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
+
+    internal suspend fun verifyPc() = withContext(Dispatchers.IO) {
+        val request = baseRequest("/api/ping").build()
+        val response = try {
+            probeClient.newCall(request).execute()
+        } catch (e: IOException) {
+            throw IOException("PC 응답 없음 · 해외에서는 외부망 경로를 선택하고 모바일 데이터와 비교해 주세요.", e)
+        }
+        response.use {
+            if (it.code == 401 || it.code == 403) throw IOException("PC 인증 실패 · 페어링 정보를 확인하세요.")
+            if (!it.isSuccessful || !runCatching {
+                    json.decodeFromString<PingResponse>(it.body?.string().orEmpty()).ok
+                }.getOrDefault(false)) throw IOException("PC 응답 확인 실패 (HTTP ${it.code})")
+        }
+    }
+
+    // No PC credentials on public requests. HTTP CONNECT delegates DNS to the tunnel.
+    internal suspend fun verifyWeb(): Boolean = withContext(Dispatchers.IO) {
+        listOf("connectivitycheck.gstatic.com", "cp.cloudflare.com").any { host ->
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val request = Request.Builder().url("https://$host/generate_204").build()
+            try {
+                probeClient.newCall(request).execute().use { it.code == 204 }
+            } catch (_: IOException) {
+                false
+            }
+        }
+    }
 
     private fun baseRequest(path: String): Request.Builder =
         Request.Builder()
