@@ -12,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URLEncoder
@@ -41,7 +42,7 @@ class PcAgentClient(private val tokenProvider: () -> String) {
     // Fresh connections test the current network, not a pooled connection from the previous Wi-Fi.
     private val probeClient = httpClient.newBuilder()
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
-        .callTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
 
@@ -49,11 +50,16 @@ class PcAgentClient(private val tokenProvider: () -> String) {
         val request = baseRequest("/api/ping").build()
         val response = try {
             probeClient.newCall(request).execute()
+        } catch (e: InterruptedIOException) {
+            throw IOException("PC 응답 시간 초과 (12초)", e)
+        } catch (e: java.net.ConnectException) {
+            throw IOException("휴대폰의 VPN 프록시에 연결할 수 없습니다.", e)
         } catch (e: IOException) {
-            throw IOException("PC 응답 없음 · 해외에서는 외부망 경로를 선택하고 모바일 데이터와 비교해 주세요.", e)
+            throw IOException("PC 응답을 받기 전에 터널 연결이 끊겼습니다.", e)
         }
         response.use {
             if (it.code == 401 || it.code == 403) throw IOException("PC 인증 실패 · 페어링 정보를 확인하세요.")
+            if (it.code in 502..504) throw IOException("터널에서 PC 연결 실패 (HTTP ${it.code})")
             if (!it.isSuccessful || !runCatching {
                     json.decodeFromString<PingResponse>(it.body?.string().orEmpty()).ok
                 }.getOrDefault(false)) throw IOException("PC 응답 확인 실패 (HTTP ${it.code})")
@@ -66,7 +72,9 @@ class PcAgentClient(private val tokenProvider: () -> String) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val request = Request.Builder().url("https://$host/generate_204").build()
             try {
-                probeClient.newCall(request).execute().use { it.code == 204 }
+                probeClient.newCall(request).apply {
+                    timeout().timeout(6, TimeUnit.SECONDS)
+                }.execute().use { it.code == 204 }
             } catch (_: IOException) {
                 false
             }

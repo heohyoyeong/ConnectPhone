@@ -39,6 +39,9 @@ shell.CurrentDirectory = dir
 shell.Run """" & dir & "\ConnectPhone.Agent.exe""", 0, False
 "@
 Set-Content -Path $vbsPath -Value $vbsContent -Encoding ASCII
+if (Test-Path -LiteralPath (Join-Path $releaseDataDir 'secondary-listener.enabled')) {
+  & (Join-Path $PSScriptRoot 'register-secondary-launcher.ps1')
+}
 
 $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $cmdVal = "wscript.exe `"$vbsPath`""

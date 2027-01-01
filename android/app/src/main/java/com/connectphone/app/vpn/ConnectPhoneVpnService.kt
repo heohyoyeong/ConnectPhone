@@ -81,49 +81,7 @@ class ConnectPhoneVpnService : VpnService() {
         }
 
         try {
-            // 1. Write sing-box client configuration (VLESS + XTLS-Reality -> local mixed SOCKS5/HTTP proxy)
-            val sbConfigFile = File(filesDir, "sing-box-client.json")
-            withContext(Dispatchers.IO) {
-                sbConfigFile.writeText(buildSingBoxClientConfig(profile), Charsets.UTF_8)
-            }
-
-            // 2. Launch bundled libsingbox.so executable
-            val sbBinary = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
-            if (!sbBinary.exists()) {
-                throw IllegalStateException("libsingbox.so 바이너리를 찾을 수 없습니다.")
-            }
-
-            val pb = ProcessBuilder(sbBinary.absolutePath, "run", "-c", sbConfigFile.absolutePath)
-            pb.directory(filesDir)
-            pb.redirectErrorStream(true)
-            // The service may be stopped while the child is still starting.
-            var pending: Process? = null
-            try {
-                withContext(Dispatchers.IO) { pending = pb.start() }
-                singBoxProcess = pending
-                pending = null
-            } finally {
-                pending?.destroyForcibly()
-            }
-            val proc = checkNotNull(singBoxProcess)
-
-            val sbLastLines = mutableListOf<String>()
-            logJob = scope.launch(Dispatchers.IO) {
-                runCatching {
-                    proc.inputStream.bufferedReader().forEachLine { line ->
-                        synchronized(sbLastLines) {
-                            sbLastLines.add(line)
-                            if (sbLastLines.size > 12) sbLastLines.removeAt(0)
-                        }
-                    }
-                }
-            }
-
-            // Wait until local SOCKS5/HTTP port 10808 is accepting connections
-            if (!withContext(Dispatchers.IO) { waitForLocalPort(proc, LOCAL_PROXY_PORT, timeoutMs = 4500) }) {
-                val errHint = synchronized(sbLastLines) { sbLastLines.lastOrNull() } ?: "코어 시작 실패"
-                throw IllegalStateException("sing-box 시작 실패: $errHint")
-            }
+            startProxy(profile)
 
             // 3. Build Android TUN interface
             val isFullGateway = profile.vpnMode == VpnMode.FULL_GATEWAY
@@ -184,37 +142,140 @@ class ConnectPhoneVpnService : VpnService() {
         }
     }
 
-    // Keep the VPN routes in place while retrying. Never fall back to unprotected traffic.
+    private suspend fun startProxy(profile: PcProfile) {
+        // 1. Write sing-box client configuration (VLESS + XTLS-Reality -> local mixed SOCKS5/HTTP proxy)
+        val sbConfigFile = File(filesDir, "sing-box-client.json")
+        withContext(Dispatchers.IO) {
+            sbConfigFile.writeText(buildSingBoxClientConfig(profile), Charsets.UTF_8)
+        }
+
+        // 2. Launch bundled libsingbox.so executable
+        val sbBinary = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
+        if (!sbBinary.exists()) {
+            throw IllegalStateException("libsingbox.so 바이너리를 찾을 수 없습니다.")
+        }
+
+        val pb = ProcessBuilder(sbBinary.absolutePath, "run", "-c", sbConfigFile.absolutePath)
+        pb.directory(filesDir)
+        pb.redirectErrorStream(true)
+        // The service may be stopped while the child is still starting.
+        var pending: Process? = null
+        try {
+            withContext(Dispatchers.IO) { pending = pb.start() }
+            singBoxProcess = pending
+            pending = null
+        } finally {
+            pending?.destroyForcibly()
+        }
+        val proc = checkNotNull(singBoxProcess)
+
+        val sbLastLines = mutableListOf<String>()
+        logJob = scope.launch(Dispatchers.IO) {
+            runCatching {
+                proc.inputStream.bufferedReader().forEachLine { line ->
+                    synchronized(sbLastLines) {
+                        sbLastLines.add(line)
+                        if (sbLastLines.size > 12) sbLastLines.removeAt(0)
+                    }
+                }
+            }
+        }
+
+        // Wait until local SOCKS5/HTTP port 10808 is accepting connections
+        if (!withContext(Dispatchers.IO) { waitForLocalPort(proc, LOCAL_PROXY_PORT, timeoutMs = 4500) }) {
+            val errHint = synchronized(sbLastLines) { sbLastLines.lastOrNull() } ?: "코어 시작 실패"
+            throw IllegalStateException("sing-box 시작 실패: $errHint")
+        }
+    }
+
+    // Replace only the local forwarding process. Android's VPN routes remain installed.
+    private suspend fun switchProxy(profile: PcProfile) {
+        statsJob?.cancel()
+        logJob?.cancel()
+        val old = singBoxProcess
+        old?.destroyForcibly()
+        withContext(Dispatchers.IO) {
+            check(old == null || old.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                "이전 터널을 종료하지 못했습니다."
+            }
+        }
+        singBoxProcess = null
+        startProxy(profile)
+        startStatsLoop()
+    }
+
     private suspend fun monitorGateway(profile: PcProfile, full: Boolean, compatibility: Boolean) {
-        val client = PcAgentClient { profile.token }
         val networks = getSystemService(ConnectivityManager::class.java)
         val mode = when {
             !full -> "PC·로컬망 전용"
             compatibility -> "웹 호환 모드"
             else -> "전체 인터넷 VPN"
         }
+        val routes = profile.connectionRoutes()
+        var index = 0
+        var failures = 0
         while (currentCoroutineContext().isActive) {
             val network = networks.activeNetwork
-            VpnStateHolder.update { it.copy(status = VpnStatus.CONNECTING, errorMessage = null) }
-            val failure = try {
-                client.verifyPc()
-                if (full && !client.verifyWeb()) "PC 응답 정상 · 외부 HTTPS 확인 실패" else null
-            } catch (e: java.io.IOException) {
-                e.message ?: "PC 연결 실패"
+            val route = routes[index]
+            VpnStateHolder.update { it.copy(
+                status = VpnStatus.CONNECTING,
+                activeEndpoint = "${route.activeHost}:${route.activePort}",
+                errorMessage = null
+            ) }
+            val client = PcAgentClient { profile.token }
+            // Check independently: a slow management API must not interrupt working web traffic.
+            val (pcError, webOk) = coroutineScope {
+                val web = async { full && client.verifyWeb() }
+                val error = try {
+                    client.verifyPc()
+                    null
+                } catch (e: java.io.IOException) {
+                    e.message ?: "PC 확인 실패"
+                }
+                error to web.await()
             }
             if (network != networks.activeNetwork) continue
-            val message = failure?.let { "$it · 자동 재확인 중 (중지하려면 전원 버튼)" }
+            val connected = if (full) webOk else pcError == null
+            val changeRoute = !connected && pcError != null && routes.size > 1
+            failures = if (connected) 0 else failures + 1
+            val waitSeconds = when {
+                connected -> 0
+                changeRoute && failures == 1 -> 1
+                else -> 15
+            }
+            val reason = when {
+                network == null && !connected -> "사용할 수 있는 네트워크가 없습니다."
+                webOk && pcError != null -> "웹 연결 정상 · $pcError"
+                pcError != null -> pcError
+                !connected -> "PC 응답 정상 · 외부 HTTPS 확인 실패"
+                else -> null
+            }
+            val next = if (changeRoute) (index + 1) % routes.size else index
+            val message = when {
+                changeRoute -> "${route.activePort}번 · $reason · ${routes[next].activePort}번으로 재시도"
+                !connected -> "$reason · 자동 재확인 중"
+                else -> reason
+            }
             VpnStateHolder.update { it.copy(
-                status = if (failure == null) VpnStatus.CONNECTED else VpnStatus.CONNECTING,
+                status = if (connected) VpnStatus.CONNECTED else VpnStatus.CONNECTING,
                 errorMessage = message
             ) }
-            startForegroundNotification(message ?: "VPN 연결됨 ($mode)", profile.name)
-            // Our UID is excluded from the VPN, so activeNetwork tracks Wi-Fi/mobile handoffs.
-            val retryAt = android.os.SystemClock.elapsedRealtime() + 15000
+            startForegroundNotification(message ?: "VPN 연결됨 ($mode)", "${profile.name} · ${route.activePort}")
+            val until = android.os.SystemClock.elapsedRealtime() + waitSeconds * 1000L
+            var stalled = 0
             do {
-                delay(1500)
-            } while (network == networks.activeNetwork &&
-                (failure == null || android.os.SystemClock.elapsedRealtime() < retryAt))
+                delay(1000)
+                val stats = VpnStateHolder.state.value
+                if (stats.rxSpeedBps > 0) stalled = 0
+                else if (stats.txSpeedBps > 0 || stalled > 0) stalled++
+            } while (network == networks.activeNetwork && stalled < 12 &&
+                (connected || android.os.SystemClock.elapsedRealtime() < until))
+            if (network != networks.activeNetwork) {
+                failures = 0
+            } else if (changeRoute) {
+                index = next
+                switchProxy(routes[index])
+            }
         }
     }
 

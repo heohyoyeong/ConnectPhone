@@ -34,6 +34,12 @@ data class PcProfile(
 
     val activePort: Int
         get() = if (useLanEndpoint && lanHost.isNotBlank()) lanPort else port
+
+    // Only try the optional second listener on the same paired host and default port.
+    fun connectionRoutes(): List<PcProfile> {
+        if (activePort != 8443 || activeHost != host || host.isBlank()) return listOf(this)
+        return listOf(this, copy(port = 443, useLanEndpoint = false))
+    }
 }
 
 @Serializable

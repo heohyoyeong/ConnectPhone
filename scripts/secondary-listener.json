@@ -1,0 +1,14 @@
+{
+  "log": { "level": "error" },
+  "inbounds": [
+    {
+      "type": "direct",
+      "network": "tcp",
+      "listen": "0.0.0.0",
+      "listen_port": 443,
+      "override_address": "127.0.0.1",
+      "override_port": 8443
+    }
+  ],
+  "outbounds": [{ "type": "direct" }]
+}

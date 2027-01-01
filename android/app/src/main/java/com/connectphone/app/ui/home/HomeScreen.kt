@@ -166,7 +166,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     val statusLabel = when (vpnStats.status) {
-                        VpnStatus.CONNECTED -> "PC 터널 연결됨"
+                        VpnStatus.CONNECTED -> if (vpnStats.activeEndpoint.endsWith(":443")) "보조 경로 연결됨 · 443" else "PC 터널 연결됨"
                         VpnStatus.CONNECTING -> if (vpnStats.errorMessage == null) "터널 응답 확인 중…" else "연결 재확인 중"
                         VpnStatus.ERROR -> "연결 오류 발생"
                         VpnStatus.DISCONNECTED -> "연결 대기 중"

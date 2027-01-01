@@ -87,11 +87,12 @@ fun RemoteDesktopScreen(
         val pc = profile ?: return@LaunchedEffect
         if (!wanted) return@LaunchedEffect
         val endpoints = listOf(pc, pc.copy(useLanEndpoint = !pc.useLanEndpoint))
+            .flatMap { it.connectionRoutes() }
             .distinctBy { it.activeHost to it.activePort }
         var attempt = 0
         while (isActive) {
             val endpoint = endpoints[attempt % endpoints.size]
-            statusText = "PC 연결 중…"
+            statusText = "PC 연결 중 · ${endpoint.activePort}"
             val finished = CompletableDeferred<String>()
             val lastFrame = java.util.concurrent.atomic.AtomicLong()
             try {
